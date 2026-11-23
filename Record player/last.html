@@ -964,9 +964,10 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
           float k1 = max(sqrt(max(1.0 - l1 * l1, 0.0)) * sv - l1 * tv, 0.0), k2 = max(sqrt(max(1.0 - l2 * l2, 0.0)) * sv - l2 * tv, 0.0);
           float lobe = 0.55 * (pow(k1, 26.0) * 0.32 + pow(k1, 150.0) * 0.55 + pow(k2, 26.0) * 0.13 + pow(k2, 150.0) * 0.22);
           lobe *= mix(0.5, 1.0, smoothstep(0.2, 0.45, rad)) * mix(0.6 + 0.4 * rd, 1.0, sm);
-          cd += vec3(0.80, 0.82, 0.86) * lobe * zone;
+          float ff = fwidth(rad * 1100.0), streak = mix(0.62 + 0.38 * sin(rad * 1100.0), 0.85, smoothstep(0.4, 1.0, ff));     // thin lines inside the sheen
+          cd += vec3(0.84, 0.86, 0.9) * lobe * zone * mix(1.0, 1.7, uMix) * streak;
           cd += vec3(0.05) * sm * zone * (0.4 + lobe);
-          cd += vec3(0.10) * pow(1.0 - max(dot(N, V), 0.0), 3.0) * (1.0 - zone);
+          cd += vec3(0.10 + 0.12 * uMix) * pow(1.0 - max(dot(N, V), 0.0), 3.0) * (1.0 - zone);
           cd += vec3(0.6) * pow(max(dot(N, normalize(uL1 + V)), 0.0), 70.0) * 0.18 * (1.0 - zone);
           cd += vec3(0.012) * max(dot(N, uL1), 0.0);
           cd += vec3(0.07) * (1.0 - smoothstep(0.0, 0.004, abs(rad - 0.1763)));  // bezel around the label
@@ -1203,15 +1204,18 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
   creases(first);
 
   // ── audio: a real 30-second preview; its speed (and pitch) follows the platter ──
-  const au = new Audio(); au.preload = 'auto';
-  au.preservesPitch = au.mozPreservesPitch = au.webkitPreservesPitch = false;
+  const realAu = new Audio(); realAu.preload = 'auto';
+  realAu.preservesPitch = realAu.mozPreservesPitch = realAu.webkitPreservesPitch = false;
+  let au = realAu;                                                                   // whatever is playing right now: the real element, or the YouTube stand-in below
   let blocked = false, wantPlay = false, audioErr = false, seekTo = null, vol = 0.8, fade = 0, blockedToast = false;
   function toast(m, ms) { if (window.__rpToast) window.__rpToast(m, ms); }
-  au.addEventListener('error', () => { audioErr = true; const t = pending || track; toast(t ? `Couldn’t load the preview for “${t.title}”. Try another song.` : 'Couldn’t load that preview.'); });
+  const onAuError = () => { audioErr = true; const t = pending || track; toast(t ? `Couldn’t load the audio for “${t.title}”. Try another song.` : 'Couldn’t load that audio.'); };
+  realAu.addEventListener('error', onAuError);
   const unlock = () => { if (actx && actx.state !== 'running') actx.resume().catch(() => {}); if (blocked && wantPlay && track) au.play().then(() => { blocked = false; }).catch(() => {}); };
   addEventListener('pointerdown', unlock);
-  au.addEventListener('loadedmetadata', () => { if (seekTo != null && isFinite(au.duration)) { try { au.currentTime = seekTo * au.duration; } catch (e) {} seekTo = null; } });
-  au.addEventListener('ended', () => { if (st.mode === 'play') { st.mode = 'return'; st.on = false; render(); } });
+  const onAuMeta = () => { if (seekTo != null && isFinite(au.duration)) { try { au.currentTime = seekTo * au.duration; } catch (e) {} seekTo = null; } };
+  const onAuEnded = () => { if (st.mode === 'play') { st.mode = 'return'; st.on = false; render(); } };
+  realAu.addEventListener('loadedmetadata', onAuMeta); realAu.addEventListener('ended', onAuEnded);
 
   // ── default record: when no song is chosen the blank record plays a little lo-fi loop, synthesised here (works offline) ──
   let actx = null, defBuf = null, defSrc = null, defGain = null, defOn = false, dfade = 0;
@@ -1300,18 +1304,94 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
   function setSpeed(s) { flash(s > 40 ? b45.g : b33.g, 120); SFX.button(); st.speed = s; render(); return true; }
   function setPitch(p, fine) { const o = Math.round(st.pitch); st.pitch = Math.max(-8, Math.min(8, fine ? p : Math.round(p))); if (!fine || Math.round(st.pitch) !== o) SFX.detent(); render(); return true; }
 
+  // ── full songs: a switch between the 30-second preview and the whole track ──
+  // The free music catalogues only share 30-second previews. A whole song can come from (a) YouTube's own embedded player, using your own free API key, or (b) an audio file you already have.
+  let fullMode = false; try { fullMode = localStorage.getItem('rp-full') === '1'; } catch (e) {}
+  const getYtKey = () => { try { return localStorage.getItem('rp-ytkey') || ''; } catch (e) { return ''; } };
+  const yt = {                                                                       // looks like an <audio> element to the rest of the player, but drives a YouTube player
+    p: null, ready: false, q: [], id: null, state: -1, rate: 1, vol: 1, vsent: false, muted_: false, lastPlay: 0, lis: {}, box: null,
+    addEventListener(type, fn) { (this.lis[type] = this.lis[type] || []).push(fn); }, fire(type, data) { (this.lis[type] || []).forEach(f => { try { f(data); } catch (e) {} }); },
+    cmd(fn) { if (this.ready && this.p) { try { fn(this.p); } catch (e) {} } else this.q.push(fn); },
+    flush() { const q = this.q; this.q = []; q.forEach(fn => { try { fn(this.p); } catch (e) {} }); },
+    api(cb) {
+      if (window.YT && window.YT.Player) return cb();
+      const prev = window.onYouTubeIframeAPIReady; window.onYouTubeIframeAPIReady = () => { if (prev) prev(); cb(); };
+      if (!document.getElementById('rp-yt-api')) { const sc = document.createElement('script'); sc.id = 'rp-yt-api'; sc.src = 'https://www.youtube.com/iframe_api'; sc.onerror = () => this.fire('error', 'api'); document.head.appendChild(sc); }
+    },
+    use(id) {
+      if (!this.box) { const b = document.createElement('div'); b.id = 'rp-yt'; b.innerHTML = '<div class="hd">Full song · playing from YouTube</div><div id="rp-yt-p"></div>'; document.body.appendChild(b); this.box = b; }
+      this.box.hidden = false; this.id = id; this.state = -1; this.q = [];
+      this.api(() => {
+        if (this.p) { this.cmd(p => p.cueVideoById(id)); return; }
+        this.p = new window.YT.Player('rp-yt-p', { width: 320, height: 180, videoId: id, playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
+          events: { onReady: () => { this.ready = true; this.flush(); this.fire('loadedmetadata'); }, onStateChange: ev => { this.state = ev.data; if (ev.data === 0) this.fire('ended'); if (ev.data === 1) this.fire('loadedmetadata'); }, onError: ev => this.fire('error', ev.data) } });
+      });
+    },
+    stop() { this.cmd(p => p.pauseVideo()); if (this.box) this.box.hidden = true; },
+    get currentTime() { try { return this.ready ? this.p.getCurrentTime() || 0 : 0; } catch (e) { return 0; } },
+    set currentTime(v) { this.cmd(p => p.seekTo(v, true)); },
+    get duration() { try { return this.ready ? (this.p.getDuration() || NaN) : NaN; } catch (e) { return NaN; } },
+    get paused() { return !(this.state === 1 || this.state === 3); },
+    get playbackRate() { return this.rate; },
+    set playbackRate(r) { this.rate = r; this.cmd(p => { const av = (p.getAvailablePlaybackRates && p.getAvailablePlaybackRates()) || [0.25, 0.5, 1, 1.5, 2]; let b = av[0]; av.forEach(x => { if (Math.abs(x - r) < Math.abs(b - r)) b = x; }); p.setPlaybackRate(b); }); },
+    get volume() { return this.vol; }, set volume(v) { if (this.vsent && Math.abs(v - this.vol) < 0.01) return; this.vol = v; this.vsent = true; this.cmd(p => p.setVolume(Math.round(v * 100))); },
+    get muted() { return this.muted_; }, set muted(m) { this.muted_ = m; this.cmd(p => (m ? p.mute() : p.unMute())); },
+    get src() { return this.id || ''; }, set src(v) {},
+    play() { const n = performance.now(); if (n - this.lastPlay > 500) { this.lastPlay = n; this.cmd(p => p.playVideo()); } return Promise.resolve(); }, pause() { this.cmd(p => p.pauseVideo()); },
+  };
+  yt.addEventListener('ended', onAuEnded); yt.addEventListener('loadedmetadata', onAuMeta);
+  yt.addEventListener('error', code => {                                              // fall back to the preview, and say why
+    const t = pending || track; const why = code === 153 || code === 'api' ? 'YouTube won’t play inside a page opened as a local file. Open this page from a web address (for example run “python3 -m http.server” in its folder), or use an audio file instead.' : code === 101 || code === 150 ? 'The owner of that video doesn’t allow it to be played here.' : 'That video can’t be played.';
+    toast(why + ' Playing the 30-second preview.', 9000); if (t) { t.fullSrc = null; t.fullActive = false; } useReal(); if (t && wantPlay) { realAu.src = t.src; try { realAu.currentTime = 0; } catch (e) {} } npFull();
+  });
+  function useReal() { if (au !== realAu) { yt.stop(); au = realAu; } }
+  function useYT(id) { realAu.pause(); au = yt; yt.use(id); }
+  async function ytFind(t, key) {                                                    // the video whose length best matches the track (official "Topic" audio first)
+    const ck = 'rp-yt:' + (t.artist + '|' + t.title).toLowerCase(); try { const c = localStorage.getItem(ck); if (c) return c; } catch (e) {}
+    const get = async (path, params) => { const r = await fetch('https://www.googleapis.com/youtube/v3/' + path + '?' + new URLSearchParams({ ...params, key })); const j = await r.json(); if (j.error) throw new Error(j.error.message || 'YouTube error'); return j; };
+    const sr = await get('search', { part: 'snippet', q: `${t.title} ${t.artist} audio`, type: 'video', videoCategoryId: '10', videoEmbeddable: 'true', maxResults: '8' });
+    const ids = (sr.items || []).map(i => i.id && i.id.videoId).filter(Boolean); if (!ids.length) return null;
+    const vr = await get('videos', { part: 'contentDetails,snippet', id: ids.join(',') });
+    const dsec = iso => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || ''); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0; };
+    const want = (t.ms || 0) / 1000; let best = null, bs = 1e9;
+    (vr.items || []).forEach(v => { const sn = v.snippet || {}, d = dsec(v.contentDetails && v.contentDetails.duration), diff = want ? Math.abs(d - want) : 0, topic = /- topic$/i.test(sn.channelTitle || '') ? -2 : 0, aud = /\b(audio|lyric|lyrics)\b/i.test(sn.title || '') ? -0.5 : 0, bad = /\b(live|reaction|cover|remix|karaoke|slowed|reverb|8d)\b/i.test(sn.title || '') ? 6 : 0; const sc = diff + topic + aud + bad; if (sc < bs) { bs = sc; best = v.id; } });
+    if (best) { try { localStorage.setItem(ck, best); } catch (e) {} } return best;
+  }
+  async function resolveFull(t) {                                                    // a whole-song source for this track, or null
+    if (t.fullSrc) return t.fullSrc; const key = getYtKey(); if (!key) return null;
+    try { const id = await ytFind(t, key); t.fullSrc = id ? { kind: 'yt', id } : null; return t.fullSrc; } catch (e) { toast('YouTube search failed: ' + (e.message || e), 7000); return null; }
+  }
+  async function applyFull(t) {                                                      // switch this track to the whole song (if a source can be found)
+    if (!fullMode || !t) return;
+    const src = await resolveFull(t); if (!fullMode || (track !== t && pending !== t)) return;
+    if (!src) { toast('No whole-song source yet: add a YouTube key or choose an audio file in the Full song window.', 7000); if (window.__rpFullOpen) window.__rpFullOpen(true); return; }
+    if (src.kind === 'file') { useReal(); realAu.src = src.url; } else useYT(src.id);
+    t.fullActive = true; npFull();
+    if (wantPlay) { vt = 0; try { au.currentTime = 0; } catch (e) {} au.play(); }       // already playing the preview: start the whole song from the top
+  }
+  function revertPreview(t) {                                                        // back to the 30-second preview
+    if (!t) return; t.fullActive = false; useReal(); realAu.src = t.src; try { realAu.currentTime = 0; } catch (e) {} npFull(); if (wantPlay) { vt = 0; realAu.play().catch(() => {}); }
+  }
+  function setFullMode(on) {
+    fullMode = !!on; try { localStorage.setItem('rp-full', fullMode ? '1' : '0'); } catch (e) {} const t = pending || track;
+    if (fullMode) applyFull(t); else revertPreview(t);
+    if (window.__rpFullUI) window.__rpFullUI();
+  }
+  function useFile(t, file) { t.fullSrc = { kind: 'file', url: URL.createObjectURL(file), name: file.name }; if (!fullMode) setFullMode(true); else applyFull(t); }
+  const npFull = () => { if (window.__rpNPFull) window.__rpNPFull(); if (window.__rpFullUI) window.__rpFullUI(); };
   // pick a song: stop the deck, lift the old record off, slide the new one on, then cue and play
   const playedList = [];
   function loadTrack(t) {
     if (sw.on) return;
     if (playedList[playedList.length - 1] !== t) { playedList.push(t); if (playedList.length > 60) playedList.shift(); }
-    pending = t; status = ''; audioErr = false; blocked = false; blockedToast = false; defStop(); nxt.track = t; nxt.img = null; drawLabel(nxt); setTimeout(() => { if (nxt.track === t) setDisc(nxt, t, null); }, 60);
+    useReal(); t.fullActive = false; pending = t; status = ''; audioErr = false; blocked = false; blockedToast = false; defStop(); nxt.track = t; nxt.img = null; drawLabel(nxt); setTimeout(() => { if (nxt.track === t) setDisc(nxt, t, null); }, 60);
     if (st.on || st.mode !== 'rest') { st.on = false; if (st.mode !== 'rest') st.mode = 'return'; }
     au.src = t.src; au.muted = true;                                               // prime audio inside the user's gesture
     au.play().then(() => { if (!wantPlay) { au.pause(); try { au.currentTime = 0; } catch (e) {} } au.muted = false; }).catch(() => { au.muted = false; });
     if (t.art) { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => {
       if (nxt.track === t) { nxt.img = im; drawLabel(nxt); setDisc(nxt, t, im); } else if (cur.track === t) { cur.img = im; drawLabel(cur); setDisc(cur, t, im); } [cs, ...crate].forEach(o => { if (o.track === t) { o.img = im; drawSleeve(o); } }); }; im.src = t.art; }
     if (window.__rpPrep) window.__rpPrep(t);                                         // start fetching lyrics and working out the timing right away
+    if (fullMode) applyFull(t);
     if (!NP.open) SFX.button(); render();
   }
 
@@ -1321,6 +1401,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     if (e.key === 'h' || e.key === 'H') { setFocus(!document.body.classList.contains('rp-focus')); return true; }
     if (e.key === 'v' || e.key === 'V') { NP.toggle(); return true; }
     if (e.key === 'p' || e.key === 'P') { togglePower(); return true; }
+    if (e.key === 'u' || e.key === 'U') { if (window.__rpFullOpen) window.__rpFullOpen(true); return true; }
     if (e.key === 'd' || e.key === 'D') return setView('default');
     if (e.key === 'o' || e.key === 'O') return setView('top');
     if (e.key === 'f' || e.key === 'F') return setView('front');
@@ -1562,7 +1643,8 @@ body.rp-focus #rp-now { display:block; }
         <span>Camera views: default, top, front</span><em><kbd>D</kbd> <kbd>O</kbd> <kbd>F</kbd></em>
         <span>Lyrics view: rotating disc in the middle, lyrics all around it (<kbd>L</kbd> switches the layout)</span><em><kbd>V</kbd></em>
         <span>Lyrics a little off? Click the line you are hearing (or use the arrow keys); it is remembered for that song</span><em><kbd>↑</kbd> <kbd>↓</kbd></em>
-        <span>Power saver: lower resolution and fewer redraws (good for laptops on battery and phones)</span><em><kbd>P</kbd></em>
+        <span>Hear the whole song instead of the 30-second preview (YouTube key or your own audio file)</span><em><kbd>U</kbd></em>
+        <span>Power saver: sharper edges and resolution are traded for less heat and battery use. It draws at 30 frames a second instead of 60, at lower resolution, with softer edge smoothing (phones and low-power computers start in it)</span><em><kbd>P</kbd></em>
         <span>Hide every control, leaving just the player and the music</span><em><kbd>H</kbd></em>
         <span>Light / dark theme</span><em><kbd>T</kbd></em>
         <span>Open or close this help</span><em><kbd>?</kbd></em>
@@ -1653,6 +1735,7 @@ body.rp-focus #rp-now { display:block; }
     input.addEventListener('input', () => { clearTimeout(timer); const q = input.value.trim(); clr.hidden = !q; if (!q) { seq++; if (ctl) ctl.abort(); root.classList.remove('busy'); chips(); return; } timer = setTimeout(() => search(q), 340); });
     input.addEventListener('keydown', async e => {
       e.stopPropagation();
+      if (document.querySelector('#rp-help-ov:not([hidden]), #rp-full-ov:not([hidden])')) return;                                  // a window is open: it handles its own keys
       if (e.key === 'Escape') { input.value = ''; seq++; if (ctl) ctl.abort(); close(); closeBar(); }
       else if (e.key === 'ArrowDown' && results.length) { e.preventDefault(); sel = (sel + 1) % results.length; paint(); }
       else if (e.key === 'ArrowUp' && results.length) { e.preventDefault(); sel = (sel - 1 + results.length) % results.length; paint(); }
@@ -1722,7 +1805,7 @@ body.rp-focus #rp-now { display:block; }
   function setQuality(low, announce) {
     window.__rpLow = low; window.__rpDprCap = low ? 1.25 : 2; try { localStorage.setItem('rp-quality', low ? 'low' : 'high'); } catch (e) {}
     renderer.setPixelRatio(Math.min(devicePixelRatio, window.__rpDprCap)); [composer.renderTarget1, composer.renderTarget2].forEach(rt => { if (rt) { rt.samples = low ? 2 : 4; rt.dispose(); } });
-    dispatchEvent(new Event('resize')); if (announce) toast(low ? 'Power saver on: lower resolution and fewer redraws.' : 'Full quality on.'); wake();
+    dispatchEvent(new Event('resize')); if (announce) toast(low ? 'Power saver on: 30 frames a second, lower resolution, less battery and heat.' : 'Full quality on: 60 frames a second, full resolution.'); wake();
   }
   const togglePower = () => setQuality(!window.__rpLow, true);
   // Fit the whole scene (deck, crate and cover) into the free area between the bars and panels, so nothing is ever hidden behind the side panel or the buttons
@@ -1827,14 +1910,39 @@ body.rp-focus #rp-now { display:block; }
 #rp-np.center .lb { width:6.2vh; font-size:1.6vh; }
 #rp-np .lay { position:absolute; left:calc(2.2vw + 5vh); top:2.6vh; height:3.6vh; padding:0 1.3vh; border:1px solid rgba(255,255,255,.14); border-radius:1.8vh; background:transparent; color:#8d8d8d; cursor:pointer; font:1.3vh/1 inherit; letter-spacing:.08em; opacity:.5; }
 #rp-np .lay:hover { opacity:1; color:#fff; }
-@media (max-width:720px) { #rp-np .lb { width:5vh; } }`;
+@media (max-width:720px) { #rp-np .lb { width:5vh; } }
+/* ---- theme (dark / light), clearly visible buttons, and button positions that depend on the layout ---- */
+#rp-np { --np-bg:#080808; --np-ink:#f1f1f1; --np-dim:#a2a2a2; --np-past:#f4f4f4; --np-fut:#4c4c4c; --np-off:#c4c4c4; --np-nx:#6a6a6a; --np-btn-bg:rgba(255,255,255,.12); --np-btn-bgh:rgba(255,255,255,.22); --np-btn-line:rgba(255,255,255,.42); --np-btn-ink:#f4f4f4; --np-card:rgba(18,18,20,.96); --np-grp:rgba(255,255,255,.06); --np-was:rgba(255,255,255,.08); --np-clock:#8e8e8e; background:var(--np-bg); color:var(--np-ink); }
+:root[data-theme="light"] #rp-np { --np-bg:#ece8df; --np-ink:#1b1d21; --np-dim:#585d64; --np-past:#1b1d21; --np-fut:#a7a195; --np-off:#42454c; --np-nx:#9f998d; --np-btn-bg:rgba(0,0,0,.07); --np-btn-bgh:rgba(0,0,0,.14); --np-btn-line:rgba(0,0,0,.38); --np-btn-ink:#1f2227; --np-card:rgba(251,249,244,.97); --np-grp:rgba(0,0,0,.055); --np-was:rgba(0,0,0,.08); --np-clock:#6a675f; }
+#rp-np .w { color:var(--np-fut); } #rp-np .w.past { color:var(--np-past); } #rp-np .w.was { color:var(--np-ink); background:var(--np-was); } #rp-np .gp { background:var(--np-grp); }
+#rp-np .ln.off .w { color:var(--np-off); } #rp-np .ln.off.nx .w { color:var(--np-nx); }
+#rp-np .meta b { color:var(--np-ink); } #rp-np .meta span { color:var(--np-dim); }
+#rp-np .clock { color:var(--np-clock); } #rp-np .clock b { color:var(--np-ink); }
+#rp-np .tp button { color:var(--np-dim); } #rp-np .tp button:hover { color:var(--np-ink); } #rp-np .tp .pp { border-color:var(--np-btn-line); color:var(--np-ink); }
+#rp-np .tp .tip { background:var(--np-card); border-color:var(--np-btn-line); color:var(--np-ink); } #rp-np .tip b { color:var(--np-ink); } #rp-np .tip small, #rp-np .tip span { color:var(--np-dim); }
+#rp-np .topbtns { position:absolute; top:2.6vh; left:2.2vw; z-index:3; display:flex; gap:1.1vh; }
+#rp-np:not(.center) .topbtns { left:auto; right:4vw; }
+#rp-np .topbtns button { position:static; left:auto; top:auto; opacity:1; display:inline-flex; align-items:center; gap:.9vh; height:4.2vh; min-height:30px; padding:0 1.5vh; border:1px solid var(--np-btn-line); border-radius:2.1vh; background:var(--np-btn-bg); color:var(--np-btn-ink); font:500 1.45vh/1 Inter,-apple-system,system-ui,sans-serif; letter-spacing:.08em; cursor:pointer; backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); width:auto; }
+#rp-np .topbtns button:hover { background:var(--np-btn-bgh); }
+#rp-np .topbtns kbd { font:inherit; font-size:1.1vh; letter-spacing:0; padding:.3vh .7vh; border:1px solid var(--np-btn-line); border-radius:.6vh; color:var(--np-dim); }
+#rp-np:not(.center) .meta { top:9.2vh; }
+#rp-np .sync { color:var(--np-dim); font-size:1.4vh; }
+#rp-np:not(.center) .sync { left:auto; right:4vw; bottom:8.6vh; justify-content:flex-end; }
+#rp-np .sync button { width:3.4vh; height:3.4vh; border:1px solid var(--np-btn-line); background:var(--np-btn-bg); color:var(--np-btn-ink); font-size:1.5vh; opacity:1; }
+#rp-np .sync button:hover { background:var(--np-btn-bgh); color:var(--np-btn-ink); }
+#rp-np .sync .ch { width:auto; padding:0 1.3vh; border-radius:1.7vh; font-size:1.35vh; }
+#rp-np .sync em { color:var(--np-ink); }`;
     document.head.appendChild(css);
     const root = document.createElement('div'); root.id = 'rp-np'; root.hidden = true; root.setAttribute('role', 'region'); root.setAttribute('aria-label', 'Now playing');
     root.innerHTML = `<canvas></canvas><div class="wheel"></div><i class="mk"></i>
       <div class="meta"><b></b><span></span></div>
-      <button class="close" type="button" aria-label="Back to the record player" title="Back (Esc)">✕</button>
-      <button class="lay" type="button" title="Switch between disc-in-the-middle and disc-at-the-side (L)">LAYOUT</button>
-      <button class="srch" type="button" title="Search for another song (/)">SEARCH</button>
+      <div class="topbtns">
+        <button class="close" type="button" aria-label="Back to the record player" title="Back to the record player (Esc)">✕ <kbd>Esc</kbd></button>
+        <button class="lay" type="button" title="Switch between disc-in-the-middle and disc-at-the-side (L)">LAYOUT <kbd>L</kbd></button>
+        <button class="srch" type="button" title="Search for another song (/)">SEARCH <kbd>/</kbd></button>
+        <button class="full" type="button" title="Hear the 30-second preview or the whole song (U)"><span class="fl">PREVIEW</span> <kbd>U</kbd></button>
+        <button class="thm" type="button" title="Light or dark (T)" aria-label="Switch between light and dark"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg> <kbd>T</kbd></button>
+      </div>
       <div class="sync" hidden><span>lyrics timing</span><button type="button" data-a="m" aria-label="Lyrics later">−</button><em>+0.0s</em><button type="button" data-a="p" aria-label="Lyrics later">+</button><button type="button" class="ch" data-a="c" title="Try the next chorus" hidden>chorus ⟳</button></div>
       <div class="tp"><button type="button" data-a="prev" aria-label="Play the previous song"><svg viewBox="0 0 16 16"><path d="M3 3h1.6v10H3zM13 3v10L5.6 8z"/></svg><span class="tip"></span></button>
         <button type="button" class="pp" data-a="pp" aria-label="Play or pause"></button>
@@ -1905,6 +2013,11 @@ body.rp-focus #rp-now { display:block; }
         const want = t.ms ? t.ms / 1000 : 0, hit = want ? pool.slice().sort((x, y) => Math.abs((x.duration || 0) - want) - Math.abs((y.duration || 0) - want))[0] : pool[0];   // the version that is as long as this track
         return { synced: hit.syncedLyrics ? parseLrc(hit.syncedLyrics) : null, plain: hit.plainLyrics, dur: hit.duration }; } catch (e) { return null; }
     }
+    async function viaRelay(url) {                                                   // public CORS relays, tried in turn (only the preview file's address is sent)
+      const tries = [u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u), u => 'https://corsproxy.io/?' + encodeURIComponent(u), u => 'https://thingproxy.freeboard.io/fetch/' + u];
+      for (const mk of tries) { try { const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 9000); const r = await fetch(mk(url), { signal: ctl.signal }); clearTimeout(tm); if (!r.ok) continue; const ab = await r.arrayBuffer(); if (ab.byteLength > 20000) return ab; } catch (e) {} }
+      return null;
+    }
     function altPreview(t) {
       return new Promise(res => { const cb = 'rpalt' + Date.now(), sc = document.createElement('script'), done = v => { delete window[cb]; sc.remove(); res(v); };
         window[cb] = d => { const nm = x => (x || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9\u0900-\u097f]+/g, ' ').trim(); const want = nm(t.title);
@@ -1916,11 +2029,19 @@ body.rp-focus #rp-now { display:block; }
       try {
         const ac = getCtx(); let ab = null;
         try { ab = await (await fetch(t.src)).arrayBuffer(); }
-        catch (e1) {                                                                // blocked? look for the same song's Deezer preview, and play that one instead if it can be read
-          const alt = await altPreview(t); if (!alt) return null; ab = await (await fetch(alt)).arrayBuffer(); if (!(window.__rpUseAlt && window.__rpUseAlt(t, alt))) return null; }
+        catch (e1) {
+          ab = await viaRelay(t.src);                                               // the browser blocks reading it: a public relay lets us read the very same file that is playing
+          if (!ab) { const alt = await altPreview(t); if (!alt) return null; ab = await (await fetch(alt)).arrayBuffer(); if (!(window.__rpUseAlt && window.__rpUseAlt(t, alt))) return null; }   // last resort: another copy that can be read, played instead
+        }
         const buf = await new Promise((ok, no) => ac.decodeAudioData(ab, ok, no));
-        const x = buf.getChannelData(0), sr = buf.sampleRate, hop = Math.round(sr * 0.01), win = Math.round(sr * 0.02), n = Math.floor((x.length - win) / hop), dur = buf.duration;
-        const e = new Float32Array(n); for (let i = 0; i < n; i++) { let sum = 0; const o = i * hop; for (let j = 1; j < win; j++) { const d = x[o + j] - x[o + j - 1]; sum += d * d; } e[i] = Math.sqrt(sum / win); }   // energy of the voice-and-above band
+        let x = buf.getChannelData(0), banded = false; const sr = buf.sampleRate;
+        if (buf.numberOfChannels > 1) { const rch = buf.getChannelData(1), m = new Float32Array(x.length); for (let i = 0; i < m.length; i++) m[i] = (x[i] + rch[i]) * 0.5; x = m; }   // the voice sits in the middle
+        const OC = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+        if (OC) { try { const oc = new OC(1, x.length, sr), mb = oc.createBuffer(1, x.length, sr); mb.copyToChannel(x, 0); const src = oc.createBufferSource(); src.buffer = mb;
+            const hp = oc.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 250; const lp = oc.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3800;
+            src.connect(hp); hp.connect(lp); lp.connect(oc.destination); src.start(); x = (await oc.startRendering()).getChannelData(0); banded = true; } catch (e2) {} }          // keep only the range where voices live
+        const hop = Math.round(sr * 0.01), win = Math.round(sr * 0.02), n = Math.floor((x.length - win) / hop), dur = buf.duration;
+        const e = new Float32Array(n); for (let i = 0; i < n; i++) { let sum = 0; const o = i * hop; if (banded) { for (let j = 0; j < win; j++) { const d = x[o + j]; sum += d * d; } } else { for (let j = 1; j < win; j++) { const d = x[o + j] - x[o + j - 1]; sum += d * d; } } e[i] = Math.sqrt(sum / win); }
         const sm = new Float32Array(n); for (let i = 0; i < n; i++) { let sum = 0, c = 0; for (let k = -4; k <= 4; k++) { const j = i + k; if (j >= 0 && j < n) { sum += e[j]; c++; } } sm[i] = sum / c; }
         const nov = new Float32Array(n); for (let i = 5; i < n - 5; i++) nov[i] = Math.max(0, sm[i + 4] - sm[i - 4]);                                  // how fast the sound swells
         let mean = 0; for (const v of nov) mean += v; mean /= n; let sd = 0; for (const v of nov) sd += (v - mean) * (v - mean); sd = Math.sqrt(sd / n) || 1;
@@ -1933,17 +2054,17 @@ body.rp-focus #rp-now { display:block; }
           starts.forEach((ts, i) => { const u = ts - off, nx = i + 1 < starts.length ? starts[i + 1] - off : u + 4; if (u < 0.4 || nx > dur - 0.2) return;
             const c = Math.round(u / 0.01); let m = 0; for (let k = -12; k <= 12; k++) { const v = nov[c + k] || 0; if (v > m) m = v; } on += (m - mean) / sd; cnt++;
             const sing = Math.min(nx - u, 6) - 0.5, a1 = avg(u + 0.2, u + Math.max(0.5, sing)), g1 = nx - u > 7 ? avg(u + 6.4, nx - 0.2) : null; if (a1 != null) { act += a1 - (g1 == null ? 0 : g1 * 0.5); ac++; } });
-          return cnt >= 2 ? (on / cnt + 0.8 * (ac ? act / ac : 0)) * Math.min(1, cnt / 4) : -9; };
+          return cnt >= 2 ? (on + 0.8 * act) / Math.sqrt(cnt) : -9; };                 // total evidence: a window that explains more of the clip wins
         const scores = []; for (let off = 0; off <= maxOff; off += 0.1) scores.push(score(off));
         let bi = 0; scores.forEach((v, i) => { if (v > scores[bi]) bi = i; }); const sorted = scores.slice().sort((p, q) => p - q), med = sorted[Math.floor(sorted.length / 2)];
-        let cOff = null, cBest = -9; chorusBlocks(synced).forEach(b => { for (let off = Math.max(0, b.t - 10); off <= Math.min(maxOff, b.t + 3); off += 0.1) { const v = score(off) + 0.12 - 0.003 * Math.abs(b.t - (songDur || 0) * 0.42); if (v > cBest) { cBest = v; cOff = off; } } });
-        let best, bs; if (cOff != null && cBest >= 0.5 && cBest >= scores[bi] * 0.85) { best = cOff; bs = cBest; }          // a chorus-aligned fit that is nearly as good as the best fit anywhere wins
+        let cOff = null, cBest = -9; chorusBlocks(synced).forEach(b => { for (let off = Math.max(0, b.t - 10); off <= Math.min(maxOff, b.t + 3); off += 0.1) { const v = score(off) + 0.4 - 0.01 * Math.abs(b.t - (songDur || 0) * 0.42); if (v > cBest) { cBest = v; cOff = off; } } });
+        let best, bs; if (cOff != null && cBest >= 0.6 && cBest >= scores[bi] * 0.9) { best = cOff; bs = cBest; }          // a chorus-aligned fit that is nearly as good as the best fit anywhere wins
         else if (scores[bi] >= 0.6 && scores[bi] - med >= 0.6) { best = bi * 0.1; bs = scores[bi]; }
         else return null;                                                          // not convincing: keep the chorus guess for (let off = Math.max(0, best - 0.5); off <= Math.min(maxOff, best + 0.5); off += 0.02) { const v = score(off); if (v > bs) { bs = v; best = off; } }
         return Math.max(0, best - 0.07);
       } catch (err) { return null; }
     }
-    const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (!t.syncP) t.syncP = t.lyricsP.then(res => res && res.synced && res.synced.length ? autoSync(t, res.synced, res.dur) : null); };
+    const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (!t.syncP && !fullMode) t.syncP = t.lyricsP.then(res => res && res.synced && res.synced.length ? autoSync(t, res.synced, res.dur) : null); };      // (no audio analysis is needed when the whole song plays)
     window.__rpPrep = prep;
 
     let palRGB = [[143, 134, 255]];
@@ -1976,13 +2097,13 @@ body.rp-focus #rp-now { display:block; }
       sync.hidden = !(l.note || l.approx); const chb = sync.querySelector('.ch'); if (chb) chb.hidden = !(l.cands && l.cands.length > 1); curPos = 0; lastWord = -1; lastLine = -1;
       fit(); M.el = null;
     }
-    const syncKeyOf = t => 'rp-sync:' + (t.artist + '|' + t.title).toLowerCase();
+    const syncKeyOf = t => 'rp-sync:' + (t.artist + '|' + t.title).toLowerCase() + (t.fullActive ? ':full' : '');
     const loadSync = t => { try { const v = localStorage.getItem(syncKeyOf(t)); return v == null ? null : +v; } catch (e) { return null; } };
     const saveSync = () => { try { if (track) localStorage.setItem(syncKeyOf(track), String(lyr.off)); } catch (e) {} };
-    const showAdj = () => { const a = lyr.adj || 0; syncV.textContent = (a >= 0 ? '+' : '') + a.toFixed(1) + 's'; };
+    const showAdj = () => { syncV.textContent = 'clip from ' + fmt2(Math.max(0, lyr.off || 0)); };
     function rewindow(force) {                                                      // keep only the lines that are sung during the clip, and rebuild when the clip's position changes
       if (!lyr.note || !lyr.all) { if (force) build(lyr); return; }
-      const span = isFinite(au.duration) && au.duration > 1 ? au.duration : 30, o = lyr.off;
+      const span = lyr.full ? 1e6 : (isFinite(au.duration) && au.duration > 1 ? au.duration : 30), o = lyr.off;          // a whole song shows every line
       const keep = lyr.all.filter(l => l.t1 > o - 0.3 && l.t0 < o + span + 0.3), sig = keep.length + '|' + (keep.length ? keep[0].t0 : '');
       if (!force && sig === lyr.winSig) return; lyr.winSig = sig; lyr.lines = keep.length ? keep : lyr.all.slice(0, 1); build(lyr);
       const Tc = pos() + lyr.off + LEAD; let ci = 0; lyr.lines.forEach((l, i) => { if (Tc >= l.t0) ci = i; }); curPos = ci;
@@ -1996,16 +2117,28 @@ body.rp-focus #rp-now { display:block; }
     function setTrack() {
       const t = track, img = cur.img; pal = palette(img); palRGB = pal.map(rgbOf); const seed = t ? t.title + t.artist : 'needle drop';
       tex = t ? discCanvas(t, img) : marble(pal, seed);
-      mT.textContent = t ? t.title : 'Needle Drop'; mA.textContent = t ? t.artist : 'Iso-Glow Sessions'; nudge = 0; syncV.textContent = '+0.0s';
+      mT.textContent = t ? t.title : 'Needle Drop'; mA.textContent = t ? t.artist : 'Iso-Glow Sessions'; nudge = 0; syncV.textContent = '';
       if (!t) { lyr = defaultLyrics(); build(lyr); return; }
       lyr = { lines: [{ label: '', words: [{ text: 'finding', t0: 0, grp: 0 }, { text: 'lyrics…', t0: 1, grp: 0 }], t0: 0, t1: 60 }], off: 0, note: false }; build(lyr);
       const mine = t; prep(mine); setSyncLbl('finding the timing…');
-      mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; const saved = loadSync(mine);
+      mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; if (mine.fullActive) { lyr.full = true; lyr.off = 0; } const saved = loadSync(mine);
         if (saved != null && (lyr.note || lyr.approx)) { lyr.off = saved; lyr.user = true; rewindow(true); showAdj(); setSyncLbl('your timing'); return; }
-        rewindow(true);
-        setSyncLbl(lyr.note ? (lyr.cands && lyr.cands.length ? 'starting from the chorus…' : 'finding the timing…') : lyr.approx ? 'timing is approximate · click the line you hear' : '');
-        mine.syncP.then(off => { if (track !== mine || !lyr.note || lyr.user) return; if (off != null) { lyr.off = off; rewindow(); setSyncLbl('in sync with the song'); } else setSyncLbl(lyr.cands && lyr.cands.length > 1 ? 'aligned to a chorus · wrong one? try chorus ⟳' : 'timing is approximate · click the line you hear'); }); });
+        rewindow(true); showAdj();
+        if (lyr.full) { setSyncLbl('full song · lyrics start from the first line'); return; }
+        setSyncLbl(lyr.note ? (lyr.cands && lyr.cands.length ? 'finding where the clip starts…' : 'finding the timing…') : lyr.approx ? 'timing is approximate · click the line you hear' : '');
+        afterSync(mine); });
     }
+    function afterSync(mine) {                                                       // when the audio analysis finishes, use its answer
+      if (!mine.syncP) return;
+      mine.syncP.then(off => { if (track !== mine || !lyr.note || lyr.user || lyr.full) return; if (off != null) { lyr.off = off; rewindow(); showAdj(); setSyncLbl('found where the clip starts · in sync'); } else setSyncLbl(lyr.cands && lyr.cands.length > 1 ? 'couldn’t read the audio · guessed a chorus · try chorus ⟳ or click the line you hear' : 'couldn’t read the audio · click the line you hear'); });
+    }
+    function applyFullLyrics() {                                                     // the preview/full switch was flipped for the song that is playing
+      const t = track; if (!t || !lyr.all) return;
+      if (t.fullActive && !lyr.full) { lyr.full = true; lyr.adj = 0; const sv = loadSync(t); lyr.off = sv != null ? sv : 0; lyr.user = sv != null; rewindow(true); showAdj(); setSyncLbl(sv != null ? 'your timing' : 'full song · lyrics start from the first line'); }
+      else if (!t.fullActive && lyr.full) { lyr.full = false; lyr.adj = 0; const sv = loadSync(t), guess = lyr.cands && lyr.cands.length ? lyr.cands[lyr.ci || 0] : 0; lyr.off = sv != null ? sv : guess; lyr.user = sv != null; rewindow(true); showAdj();
+        if (sv != null) setSyncLbl('your timing'); else { setSyncLbl('finding where the clip starts…'); prep(t); afterSync(t); } }
+    }
+    window.__rpNPFull = applyFullLyrics;
 
     // ── drawing ──
     const sheenGrad = () => null;
@@ -2019,9 +2152,15 @@ body.rp-focus #rp-now { display:block; }
       cx.lineWidth = 1;                                                              // fine grooves and the pale track gaps
       for (let r = Rl * 1.12; r < R * 0.985; r += 0.0046 * u) { cx.strokeStyle = (Math.round(r / (0.0046 * u)) & 1) ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.07)'; cx.beginPath(); cx.arc(Cx, Cy, r, 0, 6.283); cx.stroke(); }
       [0.27, 0.315, 0.352, 0.394, 0.43].forEach(f => { cx.strokeStyle = 'rgba(255,235,245,0.26)'; cx.lineWidth = 1.2; cx.beginPath(); cx.arc(Cx, Cy, f * u, 0, 6.283); cx.stroke(); });
-      if (cx.createConicGradient) { const g = cx.createConicGradient(-0.5, Cx, Cy); [[0, 0], [0.04, 0], [0.09, 0.20], [0.15, 0], [0.5, 0], [0.54, 0], [0.59, 0.14], [0.65, 0], [1, 0]].forEach(([s, a]) => g.addColorStop(s, `rgba(255,255,255,${a})`)); cx.fillStyle = g; cx.fillRect(Cx - R, Cy - R, 2 * R, 2 * R); }
+      if (cx.createConicGradient) {
+        const stops = [[0, 0], [0.03, 0], [0.07, 0.34], [0.115, 0.5], [0.165, 0.32], [0.21, 0], [0.5, 0], [0.53, 0], [0.575, 0.26], [0.62, 0.4], [0.67, 0.24], [0.715, 0], [1, 0]];
+        const soft = cx.createConicGradient(-0.5, Cx, Cy), fine = cx.createConicGradient(-0.5, Cx, Cy);
+        stops.forEach(([p, a]) => { soft.addColorStop(p, `rgba(255,255,255,${(a * 0.55).toFixed(3)})`); fine.addColorStop(p, `rgba(255,255,255,${Math.min(0.85, a * 1.5).toFixed(3)})`); });
+        cx.fillStyle = soft; cx.fillRect(Cx - R, Cy - R, 2 * R, 2 * R);              // the broad sheen
+        cx.strokeStyle = fine; cx.lineWidth = 1; for (let r = Rl * 1.14; r < R * 0.975; r += 0.0052 * u) { cx.beginPath(); cx.arc(Cx, Cy, r, 0, 6.283); cx.stroke(); }          // thin bright grooves inside the sheen, as on real vinyl
+      }
       const v = cx.createRadialGradient(Cx, Cy, R * 0.9, Cx, Cy, R); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(0.9, 'rgba(0,0,0,0.28)'); v.addColorStop(1, 'rgba(0,0,0,0.55)'); cx.fillStyle = v; cx.fillRect(Cx - R, Cy - R, 2 * R, 2 * R);
-      cx.strokeStyle = 'rgba(255,255,255,0.16)'; cx.lineWidth = 1.5; cx.beginPath(); cx.arc(Cx, Cy, R - 3, 0.2, 1.4); cx.stroke(); cx.beginPath(); cx.arc(Cx, Cy, R - 3, 3.4, 4.6); cx.stroke();
+      cx.strokeStyle = 'rgba(255,255,255,0.30)'; cx.lineWidth = 2; cx.beginPath(); cx.arc(Cx, Cy, R - 3, 0.2, 1.4); cx.stroke(); cx.beginPath(); cx.arc(Cx, Cy, R - 3, 3.4, 4.6); cx.stroke();
       cx.restore();
       cx.strokeStyle = 'rgba(0,0,0,0.85)'; cx.lineWidth = 2; cx.beginPath(); cx.arc(Cx, Cy, R - 1, 0, 6.283); cx.stroke();
       cx.fillStyle = '#050505'; cx.beginPath(); cx.arc(Cx, Cy, Rl + 0.013 * u, 0, 6.283); cx.fill();      // black bezel, then the label
@@ -2030,7 +2169,7 @@ body.rp-focus #rp-now { display:block; }
     }
     function drawDial(p, g) {
       const u = g.u, Cx = g.Cx, Cy = g.Cy, R = 0.469 * u, A = 50 * Math.PI / 180, r1 = R + 0.026 * u;
-      cx.save(); cx.strokeStyle = 'rgba(255,255,255,0.10)'; cx.lineWidth = 1; cx.beginPath(); cx.arc(Cx, Cy, R + 0.046 * u, -A, A); cx.stroke();
+      cx.save(); cx.strokeStyle = theme === 'light' ? 'rgba(0,0,0,0.20)' : 'rgba(255,255,255,0.10)'; cx.lineWidth = 1; cx.beginPath(); cx.arc(Cx, Cy, R + 0.046 * u, -A, A); cx.stroke();
       for (let a = -50; a <= 50.01; a += 2) { const w = Math.exp(-Math.pow(a / 15, 2)), len = (0.010 + 0.042 * w) * u, rad = a * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
         const r = Math.round(74 + (255 - 74) * w), g = Math.round(74 + (96 - 74) * w), b = Math.round(74 + (112 - 74) * w); cx.strokeStyle = `rgba(${r},${g},${b},${0.55 + 0.45 * w})`; cx.lineWidth = Math.max(1, 0.0018 * u * (1 + w));
         cx.beginPath(); cx.moveTo(Cx + c * r1, Cy + s * r1); cx.lineTo(Cx + c * (r1 + len), Cy + s * (r1 + len)); cx.stroke(); }
@@ -2104,7 +2243,7 @@ body.rp-focus #rp-now { display:block; }
       const t = pos(), d = dur(), p = Math.max(0, Math.min(1, t / d)), pn = performance.now();
       if (t !== clk.a) { clk.a = t; clk.s = pn; }                                    // the audio clock only ticks every so often: carry it forward smoothly between ticks
       const rate = track ? au.playbackRate : Math.max(0, st.rpm / 33.333), ahead = playing() ? Math.min(0.12, (pn - clk.s) / 1000 * rate) : 0, T = t + ahead + lyr.off + nudge + LEAD;
-      const sigNow = [rotA.toFixed(3), st.a.toFixed(3), st.lift.toFixed(2), W, H, layout, key, curPos.toFixed(3), M.t.toFixed(2), els.length, T.toFixed(1), lyr.off.toFixed(2), cur.img ? 1 : 0, npSwap ? npSwap.t.toFixed(2) : ''].join('|');
+      const sigNow = [rotA.toFixed(3), st.a.toFixed(3), st.lift.toFixed(2), W, H, layout, key, curPos.toFixed(3), M.t.toFixed(2), els.length, T.toFixed(1), lyr.off.toFixed(2), cur.img ? 1 : 0, npSwap ? npSwap.t.toFixed(2) : '', theme].join('|');
       if (sigNow === lastSig && st.rpm < 0.02 && !drag) { npStill = true; return; } lastSig = sigNow; npStill = false;          // nothing changed: skip the redraw
       const g = geom(); cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, W, H);
       drawDial(p, g);
@@ -2137,10 +2276,13 @@ body.rp-focus #rp-now { display:block; }
     tp.addEventListener('pointerdown', e => { const b = e.target.closest('button'); if (!b || e.button !== 0) return; e.preventDefault(); tpAt = performance.now(); tpAct(b.dataset.a); });      // act on the press itself: no waiting for the click
     tp.addEventListener('click', e => { const b = e.target.closest('button'); if (!b || performance.now() - tpAt < 700) return; tpAct(b.dataset.a); });                   // keyboard activation
     tp.querySelectorAll('button').forEach(b => { b.addEventListener('pointerenter', () => fillTip(b)); b.addEventListener('focus', () => fillTip(b)); });
+    root.querySelector('.full').addEventListener('click', () => { if (window.__rpFullOpen) window.__rpFullOpen(true); });
+    root.querySelector('.thm').addEventListener('click', () => { const b = document.getElementById('theme'); if (b) b.click(); });
     root.querySelector('.srch').addEventListener('click', () => { if (window.__rpSearch) window.__rpSearch(); });
     sync.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.a === 'c') nextChorus(); else adjust(b.dataset.a === 'p' ? 0.5 : -0.5); });
     wheel.addEventListener('click', e => { const el = e.target.closest('.ln'); if (!el) return; alignTo(els.findIndex(o => o.el === el)); });
-    addEventListener('keydown', e => { if (!open) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggle(false); } else if (e.key === 'l' || e.key === 'L') { setLayout(layout === 'center' ? 'side' : 'center'); } else if (e.key === '[' || e.key === ']') adjust(e.key === ']' ? 0.5 : -0.5); else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); alignTo(idxNow + 1); } else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); alignTo(idxNow - 1); } }, true);
+    addEventListener('keydown', e => { if (!open) return; const tg = e.target; if ((tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.isContentEditable)) || e.ctrlKey || e.metaKey || e.altKey) return;       // typing a song name must not trigger shortcuts
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggle(false); } else if (e.key === 'l' || e.key === 'L') { setLayout(layout === 'center' ? 'side' : 'center'); } else if (e.key === '[' || e.key === ']') adjust(e.key === ']' ? 0.5 : -0.5); else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); alignTo(idxNow + 1); } else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); alignTo(idxNow - 1); } }, true);
     cv.addEventListener('pointerdown', e => { if (e.button !== 0) return; const g = geom(), dx = e.clientX - g.Cx, dy = e.clientY - g.Cy; if (Math.hypot(dx, dy) > g.R || busy()) return; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; drag = { kind: 'spin2d', a: Math.atan2(dy, dx), dAng: 0, moved: true, x: e.clientX, y: e.clientY }; });
     cv.addEventListener('pointermove', e => { if (!drag || drag.kind !== 'spin2d') return; const g = geom(), a = Math.atan2(e.clientY - g.Cy, e.clientX - g.Cx), d = ((a - drag.a) + Math.PI * 3) % (Math.PI * 2) - Math.PI; rotA -= d; drag.dAng -= d; drag.a = a; });
     const up = () => { if (drag && drag.kind === 'spin2d') { drag = null; cv.style.cursor = ''; } };
@@ -2150,12 +2292,72 @@ body.rp-focus #rp-now { display:block; }
     return { frame, toggle, root, moving: () => open && !npStill, get open() { return open; } };
   })();
 
+  // ── the Full song window: switch between the 30-second preview and the whole song ──
+  const FULL = (() => {
+    const css = document.createElement('style');
+    css.textContent = `
+#rp-full-ov { position:fixed; inset:0; z-index:80; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(10,11,12,.4); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); animation:rpfade .18s ease; }
+:root[data-theme="light"] #rp-full-ov { background:rgba(238,234,227,.5); }
+#rp-full-ov[hidden] { display:none; }
+#rp-full-ov .card { position:relative; width:min(600px,100%); max-height:min(88vh,780px); overflow:auto; padding:28px 30px 24px; border:1px solid var(--line); border-radius:18px; background:var(--panel); backdrop-filter:blur(14px); box-shadow:0 28px 80px rgba(0,0,0,.34); font:12.5px/1.7 ui-monospace,"SF Mono",Menlo,Consolas,monospace; color:var(--ink); animation:rppop .22s ease; }
+#rp-full-ov h2 { display:flex; align-items:center; gap:10px; margin:0 0 4px; font-size:13px; font-weight:600; letter-spacing:.22em; text-transform:uppercase; } #rp-full-ov h2 i { width:8px; height:8px; border-radius:50%; background:var(--accent); }
+#rp-full-ov h3 { margin:20px 0 6px; font-size:10.5px; font-weight:600; letter-spacing:.2em; text-transform:uppercase; color:var(--dim); }
+#rp-full-ov p { margin:0 0 8px; } #rp-full-ov .lead, #rp-full-ov .st { color:var(--dim); } #rp-full-ov a { color:var(--accent); }
+#rp-full-ov .x { position:absolute; top:14px; right:14px; width:28px; height:28px; border:1px solid var(--line); border-radius:50%; background:transparent; color:var(--dim); cursor:pointer; font:13px/1 inherit; } #rp-full-ov .x:hover { color:var(--ink); border-color:var(--accent); }
+#rp-full-ov .seg { display:flex; margin:14px 0 4px; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+#rp-full-ov .seg button { flex:1; padding:10px 8px; border:0; background:transparent; color:var(--dim); font:inherit; cursor:pointer; } #rp-full-ov .seg button.on { background:var(--accent); color:#111; font-weight:600; }
+#rp-full-ov .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; } #rp-full-ov .row input[type=password] { flex:1; min-width:180px; padding:9px 11px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); font:inherit; }
+#rp-full-ov .go { padding:9px 14px; border:1px solid var(--line); border-radius:10px; background:transparent; color:var(--ink); font:inherit; cursor:pointer; } #rp-full-ov .go:hover { border-color:var(--accent); }
+#rp-dock #rp-fullb.on { color:var(--ink); border-color:var(--accent); }
+#rp-yt { position:fixed; z-index:46; left:16px; bottom:76px; width:320px; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:#000; box-shadow:0 12px 40px rgba(0,0,0,.4); }
+#rp-yt[hidden] { display:none; } #rp-yt .hd { padding:5px 10px; font:10.5px ui-monospace,Menlo,Consolas,monospace; letter-spacing:.1em; color:#bbb; background:#111; } #rp-yt iframe { display:block; width:320px; height:180px; }`;
+    document.head.appendChild(css);
+    const ov = document.createElement('div'); ov.id = 'rp-full-ov'; ov.hidden = true; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Full song or 30-second preview');
+    ov.innerHTML = `<div class="card"><button class="x" type="button" aria-label="Close">✕</button>
+      <h2><i></i>Full song</h2>
+      <p class="lead">Music catalogues only share a 30-second preview of each song. To hear a whole song, connect one of the two sources below. With the whole song playing, the lyrics need no syncing: they start from the first line.</p>
+      <div class="seg"><button type="button" data-m="0">30-second preview</button><button type="button" data-m="1">Full song</button></div>
+      <p class="st now"></p>
+      <h3>Source 1 · YouTube (the whole song, with its video)</h3>
+      <p>Paste a free YouTube Data API key. Get one at <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Google Cloud</a>: create a project, enable “YouTube Data API v3”, then create an API key. It is saved only in this browser. YouTube plays in its own small player (bottom left), and it only works when this page is opened from a web address (http or https), not as a file on your computer.</p>
+      <div class="row"><input type="password" class="key" placeholder="YouTube API key" autocomplete="off" spellcheck="false"><button class="go" type="button" data-a="key">Save</button></div>
+      <p class="st keyst"></p>
+      <h3>Source 2 · an audio file you already have</h3>
+      <p>Choose the audio file for the song that is loaded now. It plays from your computer, nothing is uploaded.</p>
+      <div class="row"><button class="go" type="button" data-a="file">Choose audio file…</button><span class="st filest"></span></div>
+      <input type="file" accept="audio/*" hidden></div>`;
+    document.body.appendChild(ov);
+    const q = sel => ov.querySelector(sel), now = q('.now'), keyIn = q('.key'), keySt = q('.keyst'), fileIn = q('input[type=file]'), fileSt = q('.filest'), segBtns = [...ov.querySelectorAll('.seg button')];
+    const ICON = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M6.6 5.4v5.2L11 8z"/></svg>';
+    const dockBtn = document.createElement('button'); dockBtn.id = 'rp-fullb'; dockBtn.type = 'button'; dockBtn.title = 'Hear the 30-second preview or the whole song (U)';
+    const dock = document.getElementById('rp-dock'); if (dock) dock.insertBefore(dockBtn, document.getElementById('rp-help') || null);
+    function ui() {
+      const t = pending || track, using = !!(t && t.fullActive);
+      dockBtn.innerHTML = ICON + (fullMode ? 'Full song' : '30s preview'); dockBtn.classList.toggle('on', !!fullMode);
+      const fl = document.querySelector('#rp-np .full .fl'); if (fl) fl.textContent = fullMode ? 'FULL SONG' : 'PREVIEW';
+      segBtns.forEach(b => b.classList.toggle('on', (b.dataset.m === '1') === !!fullMode));
+      keySt.textContent = getYtKey() ? 'A key is saved in this browser.' : 'No key saved yet.';
+      fileSt.textContent = t && t.fullSrc && t.fullSrc.kind === 'file' ? 'Using: ' + t.fullSrc.name : t ? 'For “' + t.title + '”' : 'Pick a song first.';
+      now.textContent = !t ? 'No song is loaded yet.' : using ? (t.fullSrc.kind === 'yt' ? 'Playing the whole song from YouTube.' : 'Playing the whole song from your file.') : fullMode ? 'Looking for a whole-song source for this song…' : 'Playing the 30-second preview.';
+    }
+    function open(on) { ov.hidden = on === false; if (!ov.hidden) { ui(); q('.x').focus(); } else dockBtn.blur(); }
+    window.__rpFullOpen = open; window.__rpFullUI = ui;
+    dockBtn.addEventListener('click', () => open(true)); q('.x').addEventListener('click', () => open(false)); ov.addEventListener('mousedown', e => { if (e.target === ov) open(false); });
+    addEventListener('keydown', e => { if (!ov.hidden && (e.key === 'Escape' || e.key === 'u' || e.key === 'U') && !(e.target && e.target.tagName === 'INPUT')) { e.preventDefault(); e.stopPropagation(); open(false); } }, true);
+    segBtns.forEach(b => b.addEventListener('click', () => setFullMode(b.dataset.m === '1')));
+    q('[data-a=key]').addEventListener('click', () => { try { localStorage.setItem('rp-ytkey', keyIn.value.trim()); } catch (e) {} keyIn.value = ''; const t = pending || track; if (t) t.fullSrc = null; if (fullMode && t) applyFull(t); ui(); toast('Key saved.'); });
+    q('[data-a=file]').addEventListener('click', () => { if (!(pending || track)) { toast('Pick a song first, then choose its audio file.'); return; } fileIn.click(); });
+    fileIn.addEventListener('change', () => { const f = fileIn.files && fileIn.files[0], t = pending || track; if (f && t) { useFile(t, f); toast('Playing the whole song from “' + f.name + '”.'); } fileIn.value = ''; ui(); });
+    ui();
+    return { open };
+  })();
+
   themeHooks.push(t => { vinylMat.uniforms.uDark.value = 1; crateMat.color.set(t === 'light' ? 0xb27a47 : 0x5a3e29); pilotMat.color.set(t === 'light' ? 0x6a6f76 : 0x2b2e30); ledMats.forEach(m => m.color.set(t === 'light' ? 0x6a6f76 : 0x2b2e30)); rimMat.color.set(t === 'light' ? 0xd3d7db : 0x9ba0a5); drawLabel(cur); drawLabel(nxt); drawSleeve(cs); crate.forEach(drawSleeve); render(); });
   drawLabel(cur); drawLabel(nxt); drawSleeve(cs); crate.forEach(drawSleeve); layout(); render();
   return { group: g0, key, click, tick, readout,
     stop: () => { st.on = false; if (st.mode !== 'rest') st.mode = 'return'; render(); },
     demo: () => { if (!busy() && !st.on) startStop(); },
-    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
+    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Full song or preview', 'U', () => FULL.open(true)], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
     view: { target: W(110, 130, 22), dist: VIEW_DIST },
     info: '<h2>Record player</h2><p>Type any song or artist in the search bar and pick a result: the platter stops, the old record lifts off and flies away, the album sleeve pops out of the crate of records, the new record slides out of it and is lowered onto the spindle, then the platter spins up, the arm cues itself and the music plays. With no song chosen the blank record plays a built-in lo-fi loop. Songs play as real 30-second previews, and the arm tracks across the groove as it plays. Drag the record to spin or scratch it, drag the pitch slider or the volume knob, or drag the tonearm and drop it anywhere on the record to play from there. 33 / 45 change the speed. H hides every control and leaves just the player and the music. Needs an internet connection for search and audio.</p>',
     hint: '' };

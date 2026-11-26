@@ -110,7 +110,17 @@
 html{color-scheme:dark}
 body[data-theme="light"]{color-scheme:light}
 body{margin:0;background:var(--anatomy-page);color:var(--anatomy-text);font:14px/1.6 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
-.iso-page{width:min(700px,100% - 32px);margin:64px auto 96px}
+.iso-page{width:min(700px,100% - 32px);margin:0 auto}
+.iso-figure{margin:0}
+.ar-stage{height:min(600px,calc(100svh - 240px),calc(93.75vw - 75px));display:flex;align-items:center;justify-content:center}
+.ar-stage>.iso-svg{width:auto;height:100%;max-width:100%}
+.iso .ar-stage>.iso-layer{pointer-events:visiblePainted}
+@media (max-width:560px){
+  .iso-plate{padding:36px 12px 40px}
+  .iso-legend{margin-top:8px;font-size:12px;line-height:1.4}
+  .iso-keys{gap:4px 8px}
+  .iso-caption{font-size:12px;line-height:1.4}
+}
 </style></head><body class="iso" data-theme="light"><main class="iso-page"><figure class="iso-figure"><div class="iso-plate"><div class="iso-plate-corners" aria-hidden="true"><span class="iso-plate-corner" data-corner="fig">Fig 1</span><span class="iso-plate-corner" data-corner="title">Compact cassette · anatomy</span><span class="iso-plate-corner" data-corner="hint">Drag to turn · hover to take apart · R</span><span class="iso-plate-corner" data-corner="readout" data-readout></span></div><style>.iso-live{--tn-0:var(--anatomy-shade-0);--tn-1:var(--anatomy-shade-1);--tn-2:var(--anatomy-shade-2);--tn-3:var(--anatomy-shade-3);--tn-4:var(--anatomy-top)}
 .iso-live [data-mat]{--tn-0:var(--anatomy-shade-0);--tn-1:var(--anatomy-shade-1);--tn-2:var(--anatomy-shade-2);--tn-3:var(--anatomy-shade-3);--tn-4:var(--anatomy-top)}
 .iso-live [data-lit]{--tn-0:var(--anatomy-lit-shade);--tn-1:var(--anatomy-lit-shade);--tn-2:var(--anatomy-lit-shade);--tn-3:var(--anatomy-lit-shade);--tn-4:var(--anatomy-lit-top)}
@@ -4018,13 +4028,6 @@ new IntersectionObserver((entries) => {
   visible = entries[0].isIntersecting;
   run();
 }).observe(stage);
-stage.addEventListener("pointerenter", (e) => {
-  if (e.pointerType === "touch") return;
-  hovering = true;
-  hold();
-  target.apart = 1;
-  run();
-});
 stage.addEventListener("pointerleave", () => {
   hovering = false;
   if (!drag) target.apart = 0;
@@ -4037,6 +4040,15 @@ stage.addEventListener("pointerdown", (e) => {
   run();
 });
 stage.addEventListener("pointermove", (e) => {
+  if (!drag && e.pointerType !== "touch") {
+    const overObject = e.target !== live && live.contains(e.target);
+    if (overObject !== hovering) {
+      hovering = overObject;
+      if (hovering) hold();
+      target.apart = hovering ? 1 : 0;
+      run();
+    }
+  }
   if (!drag) return;
   const w = stage.getBoundingClientRect().width;
   target.yaw = drag.yaw + ((e.clientX - drag.x) / w) * 300;

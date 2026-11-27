@@ -149,7 +149,7 @@ body.rp-ready #rp-loading { opacity:0; pointer-events:none; }
 </div>
 <div class="ui" id="info"><h2>Click any part</h2><p>Drag to orbit, scroll to zoom, right-drag to pan. ↑ ↓ climb and descend once the rotor is at speed.</p></div>
 <div class="ui" id="hint">L lights · E engines · ↑↓ climb · C cabin lights · D doors · I iso · T theme</div>
-<!-- <a class="ui" id="credit" href="https://iso-glow.vercel.app" target="_blank" rel="noopener">Made with ISO-GLOW ↗</a> -->
+<a class="ui" id="credit" href="https://iso-glow.vercel.app" target="_blank" rel="noopener">Made with ISO-GLOW ↗</a>
 <div class="ui" id="read"></div>
 
 <script type="module">
@@ -1204,15 +1204,18 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
   creases(first);
 
   // ── audio: a real 30-second preview; its speed (and pitch) follows the platter ──
-  const au = new Audio(); au.preload = 'auto';
-  au.preservesPitch = au.mozPreservesPitch = au.webkitPreservesPitch = false;
+  const realAu = new Audio(); realAu.preload = 'auto';
+  realAu.preservesPitch = realAu.mozPreservesPitch = realAu.webkitPreservesPitch = false;
+  let au = realAu;                                                                   // whatever is playing right now: the real element, or the YouTube stand-in below
   let blocked = false, wantPlay = false, audioErr = false, seekTo = null, vol = 0.8, fade = 0, blockedToast = false;
   function toast(m, ms) { if (window.__rpToast) window.__rpToast(m, ms); }
-  au.addEventListener('error', () => { audioErr = true; const t = pending || track; toast(t ? `Couldn’t load the preview for “${t.title}”. Try another song.` : 'Couldn’t load that preview.'); });
+  const onAuError = () => { audioErr = true; const t = pending || track; toast(t ? `Couldn’t load the audio for “${t.title}”. Try another song.` : 'Couldn’t load that audio.'); };
+  realAu.addEventListener('error', onAuError);
   const unlock = () => { if (actx && actx.state !== 'running') actx.resume().catch(() => {}); if (blocked && wantPlay && track) au.play().then(() => { blocked = false; }).catch(() => {}); };
   addEventListener('pointerdown', unlock);
-  au.addEventListener('loadedmetadata', () => { if (seekTo != null && isFinite(au.duration)) { try { au.currentTime = seekTo * au.duration; } catch (e) {} seekTo = null; } });
-  au.addEventListener('ended', () => { if (st.mode === 'play') { st.mode = 'return'; st.on = false; render(); } });
+  const onAuMeta = () => { if (seekTo != null && isFinite(au.duration)) { try { au.currentTime = seekTo * au.duration; } catch (e) {} seekTo = null; } };
+  const onAuEnded = () => { if (st.mode === 'play') { st.mode = 'return'; st.on = false; render(); } };
+  realAu.addEventListener('loadedmetadata', onAuMeta); realAu.addEventListener('ended', onAuEnded);
 
   // ── default record: when no song is chosen the blank record plays a little lo-fi loop, synthesised here (works offline) ──
   let actx = null, defBuf = null, defSrc = null, defGain = null, defOn = false, dfade = 0;
@@ -1293,7 +1296,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     if (window.__rpPlay) window.__rpPlay(st.on);
     readout();
   }
-  function beginCue() { try { if (track) au.currentTime = 0; } catch (e) {} defStop(); vt = 0; st.r = R0; st.on = true; st.mode = 'cue'; }
+  function beginCue() { try { if (track) au.currentTime = resumeAt != null ? resumeAt : 0; } catch (e) {} resumeAt = null; defStop(); vt = 0; st.r = R0; st.on = true; st.mode = 'cue'; }
   function cue() { if (busy()) return true; if (st.mode === 'play' || st.mode === 'cue') st.mode = 'return'; else beginCue(); tap(900, 0.3, 2); render(); return true; }
   function startStop() { if (busy()) { toast('One moment, the record is being changed.'); return true; } flash(bStart.g, 140); SFX.switch();
     if (!st.on) beginCue(); else { st.on = false; if (st.mode !== 'rest') st.mode = 'return'; }
@@ -1301,18 +1304,109 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
   function setSpeed(s) { flash(s > 40 ? b45.g : b33.g, 120); SFX.button(); st.speed = s; render(); return true; }
   function setPitch(p, fine) { const o = Math.round(st.pitch); st.pitch = Math.max(-8, Math.min(8, fine ? p : Math.round(p))); if (!fine || Math.round(st.pitch) !== o) SFX.detent(); render(); return true; }
 
+  // ── full songs: a switch between the 30-second preview and the whole track ──
+  // The free music catalogues only share 30-second previews. A whole song can come from (a) YouTube's own embedded player, using your own free API key, or (b) an audio file you already have.
+  let fullMode = false; try { fullMode = localStorage.getItem('rp-full') === '1'; } catch (e) {}
+  const getYtKey = () => { try { return localStorage.getItem('rp-ytkey') || ''; } catch (e) { return ''; } };
+  const yt = {                                                                       // looks like an <audio> element to the rest of the player, but drives a YouTube player
+    p: null, ready: false, q: [], id: null, state: -1, rate: 1, vol: 1, vsent: false, muted_: false, lastPlay: 0, lis: {}, box: null,
+    addEventListener(type, fn) { (this.lis[type] = this.lis[type] || []).push(fn); }, fire(type, data) { (this.lis[type] || []).forEach(f => { try { f(data); } catch (e) {} }); },
+    cmd(fn) { if (this.ready && this.p) { try { fn(this.p); } catch (e) {} } else this.q.push(fn); },
+    flush() { const q = this.q; this.q = []; q.forEach(fn => { try { fn(this.p); } catch (e) {} }); },
+    api(cb) {
+      if (window.YT && window.YT.Player) return cb();
+      const prev = window.onYouTubeIframeAPIReady; window.onYouTubeIframeAPIReady = () => { if (prev) prev(); cb(); };
+      if (!document.getElementById('rp-yt-api')) { const sc = document.createElement('script'); sc.id = 'rp-yt-api'; sc.src = 'https://www.youtube.com/iframe_api'; sc.onerror = () => this.fire('error', 'api'); document.head.appendChild(sc); }
+    },
+    use(id) {
+      if (!this.box) { const b = document.createElement('div'); b.id = 'rp-yt'; b.innerHTML = '<div class="hd">Full song · playing from YouTube</div><div id="rp-yt-p"></div>'; document.body.appendChild(b); this.box = b; }
+      this.box.hidden = false; this.id = id; this.state = -1; this.q = [];
+      this.api(() => {
+        if (this.p) { this.cmd(p => p.cueVideoById(id)); return; }
+        this.p = new window.YT.Player('rp-yt-p', { width: 320, height: 180, videoId: id, playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
+          events: { onReady: () => { this.ready = true; this.flush(); this.fire('loadedmetadata'); }, onStateChange: ev => { this.state = ev.data; if (ev.data === 0) this.fire('ended'); if (ev.data === 1) this.fire('loadedmetadata'); }, onError: ev => this.fire('error', ev.data) } });
+      });
+    },
+    stop() { this.cmd(p => p.pauseVideo()); if (this.box) this.box.hidden = true; },
+    get currentTime() { try { return this.ready ? this.p.getCurrentTime() || 0 : 0; } catch (e) { return 0; } },
+    set currentTime(v) { this.cmd(p => p.seekTo(v, true)); },
+    get duration() { try { return this.ready ? (this.p.getDuration() || NaN) : NaN; } catch (e) { return NaN; } },
+    get paused() { return !(this.state === 1 || this.state === 3); },
+    get playbackRate() { return this.rate; },
+    set playbackRate(r) { this.rate = r; this.cmd(p => { const av = (p.getAvailablePlaybackRates && p.getAvailablePlaybackRates()) || [0.25, 0.5, 1, 1.5, 2]; let b = av[0]; av.forEach(x => { if (Math.abs(x - r) < Math.abs(b - r)) b = x; }); p.setPlaybackRate(b); }); },
+    get volume() { return this.vol; }, set volume(v) { if (this.vsent && Math.abs(v - this.vol) < 0.01) return; this.vol = v; this.vsent = true; this.cmd(p => p.setVolume(Math.round(v * 100))); },
+    get muted() { return this.muted_; }, set muted(m) { this.muted_ = m; this.cmd(p => (m ? p.mute() : p.unMute())); },
+    get src() { return this.id || ''; }, set src(v) {},
+    play() { const n = performance.now(); if (n - this.lastPlay > 500) { this.lastPlay = n; this.cmd(p => p.playVideo()); } return Promise.resolve(); }, pause() { this.cmd(p => p.pauseVideo()); },
+  };
+  yt.addEventListener('ended', onAuEnded); yt.addEventListener('loadedmetadata', onAuMeta);
+  yt.addEventListener('error', code => {                                              // fall back to the preview, and say why
+    const t = pending || track; const why = code === 153 || code === 'api' ? 'YouTube won’t play inside a page opened as a local file. Open this page from a web address (for example run “python3 -m http.server” in its folder), or use an audio file instead.' : code === 101 || code === 150 ? 'The owner of that video doesn’t allow it to be played here.' : 'That video can’t be played.';
+    toast(why + ' Playing the 30-second preview.', 9000); if (t) { t.fullSrc = null; t.fullActive = false; } useReal(); if (t && wantPlay) { realAu.src = t.src; try { realAu.currentTime = 0; } catch (e) {} } npFull();
+  });
+  let resumeAt = null;
+  function seekSong(sec) {                                                             // move to any point of a whole song (also while stopped: it starts from there)
+    const d = au.duration; if (!isFinite(d) || d < 1) return; sec = Math.max(0, Math.min(d - 0.05, sec));
+    try { au.currentTime = sec; } catch (e) {} if (!(needle() && st.on)) resumeAt = sec; if (window.__rpWake) window.__rpWake(2000);
+  }
+  function fileTrackFrom(file) {                                                     // a song made from a file name ("Artist - Title.mp3")
+    const base = file.name.replace(/\.[^.]+$/, '').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim(); let artist = '', title = base; const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(base); if (m) { artist = m[1].trim(); title = m[2].trim(); }
+    const url = URL.createObjectURL(file); return { title: title || 'Your audio file', artist: artist || 'Your file', src: url, ms: 0, thumb: '', art: '', fileTrack: true, fullSrc: { kind: 'file', url, name: file.name } };
+  }
+  function chooseFile(file) {                                                        // the disc on the deck acts as the song: no need to pick one first
+    const cur = pending || track;
+    if (cur && !cur.fileTrack) { useFile(cur, file); return; }                      // a searched song is on the deck: its audio becomes your file
+    if (sw.on) { toast('One moment, the record is being changed. Choose the file again in a second.'); return; }
+    fullMode = true; try { localStorage.setItem('rp-full', '1'); } catch (e) {} if (window.__rpFullUI) window.__rpFullUI(); loadTrack(fileTrackFrom(file));
+  }
+  function useReal() { if (au !== realAu) { yt.stop(); au = realAu; } }
+  function useYT(id) { realAu.pause(); au = yt; yt.use(id); }
+  async function ytFind(t, key) {                                                    // the video whose length best matches the track (official "Topic" audio first)
+    const ck = 'rp-yt:' + (t.artist + '|' + t.title).toLowerCase(); try { const c = localStorage.getItem(ck); if (c) return c; } catch (e) {}
+    const get = async (path, params) => { const r = await fetch('https://www.googleapis.com/youtube/v3/' + path + '?' + new URLSearchParams({ ...params, key })); const j = await r.json(); if (j.error) throw new Error(j.error.message || 'YouTube error'); return j; };
+    const sr = await get('search', { part: 'snippet', q: `${t.title} ${t.artist} audio`, type: 'video', videoCategoryId: '10', videoEmbeddable: 'true', maxResults: '8' });
+    const ids = (sr.items || []).map(i => i.id && i.id.videoId).filter(Boolean); if (!ids.length) return null;
+    const vr = await get('videos', { part: 'contentDetails,snippet', id: ids.join(',') });
+    const dsec = iso => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || ''); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0; };
+    const want = (t.ms || 0) / 1000; let best = null, bs = 1e9;
+    (vr.items || []).forEach(v => { const sn = v.snippet || {}, d = dsec(v.contentDetails && v.contentDetails.duration), diff = want ? Math.abs(d - want) : 0, topic = /- topic$/i.test(sn.channelTitle || '') ? -2 : 0, aud = /\b(audio|lyric|lyrics)\b/i.test(sn.title || '') ? -0.5 : 0, bad = /\b(live|reaction|cover|remix|karaoke|slowed|reverb|8d)\b/i.test(sn.title || '') ? 6 : 0; const sc = diff + topic + aud + bad; if (sc < bs) { bs = sc; best = v.id; } });
+    if (best) { try { localStorage.setItem(ck, best); } catch (e) {} } return best;
+  }
+  async function resolveFull(t) {                                                    // a whole-song source for this track, or null
+    if (t.fullSrc) return t.fullSrc; const key = getYtKey(); if (!key) return null;
+    try { const id = await ytFind(t, key); t.fullSrc = id ? { kind: 'yt', id } : null; return t.fullSrc; } catch (e) { toast('YouTube search failed: ' + (e.message || e), 7000); return null; }
+  }
+  async function applyFull(t) {                                                      // switch this track to the whole song (if a source can be found)
+    if (!fullMode || !t) return;
+    const src = await resolveFull(t); if (!fullMode || (track !== t && pending !== t)) return;
+    if (!src) { toast('No whole-song source yet: add a YouTube key or choose an audio file in the Full song window.', 7000); if (window.__rpFullOpen) window.__rpFullOpen(true); return; }
+    if (src.kind === 'file') { useReal(); realAu.src = src.url; } else useYT(src.id);
+    t.fullActive = true; npFull();
+    if (wantPlay) { vt = 0; try { au.currentTime = 0; } catch (e) {} au.play(); }       // already playing the preview: start the whole song from the top
+  }
+  function revertPreview(t) {                                                        // back to the 30-second preview
+    if (!t) return; t.fullActive = false; useReal(); realAu.src = t.src; try { realAu.currentTime = 0; } catch (e) {} npFull(); if (wantPlay) { vt = 0; realAu.play().catch(() => {}); }
+  }
+  function setFullMode(on) {
+    fullMode = !!on; try { localStorage.setItem('rp-full', fullMode ? '1' : '0'); } catch (e) {} const t = pending || track;
+    if (fullMode) applyFull(t); else revertPreview(t);
+    if (window.__rpFullUI) window.__rpFullUI();
+  }
+  function useFile(t, file) { t.fullSrc = { kind: 'file', url: URL.createObjectURL(file), name: file.name }; if (!fullMode) setFullMode(true); else applyFull(t); }
+  const npFull = () => { if (window.__rpNPFull) window.__rpNPFull(); if (window.__rpFullUI) window.__rpFullUI(); };
   // pick a song: stop the deck, lift the old record off, slide the new one on, then cue and play
   const playedList = [];
   function loadTrack(t) {
     if (sw.on) return;
     if (playedList[playedList.length - 1] !== t) { playedList.push(t); if (playedList.length > 60) playedList.shift(); }
-    pending = t; status = ''; audioErr = false; blocked = false; blockedToast = false; defStop(); nxt.track = t; nxt.img = null; drawLabel(nxt); setTimeout(() => { if (nxt.track === t) setDisc(nxt, t, null); }, 60);
+    useReal(); resumeAt = null; t.fullActive = false; pending = t; status = ''; audioErr = false; blocked = false; blockedToast = false; defStop(); nxt.track = t; nxt.img = null; drawLabel(nxt); setTimeout(() => { if (nxt.track === t) setDisc(nxt, t, null); }, 60);
     if (st.on || st.mode !== 'rest') { st.on = false; if (st.mode !== 'rest') st.mode = 'return'; }
     au.src = t.src; au.muted = true;                                               // prime audio inside the user's gesture
     au.play().then(() => { if (!wantPlay) { au.pause(); try { au.currentTime = 0; } catch (e) {} } au.muted = false; }).catch(() => { au.muted = false; });
     if (t.art) { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => {
       if (nxt.track === t) { nxt.img = im; drawLabel(nxt); setDisc(nxt, t, im); } else if (cur.track === t) { cur.img = im; drawLabel(cur); setDisc(cur, t, im); } [cs, ...crate].forEach(o => { if (o.track === t) { o.img = im; drawSleeve(o); } }); }; im.src = t.art; }
     if (window.__rpPrep) window.__rpPrep(t);                                         // start fetching lyrics and working out the timing right away
+    if (fullMode) applyFull(t);
     if (!NP.open) SFX.button(); render();
   }
 
@@ -1321,7 +1415,9 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     if (e.key === '?') { if (window.__rpHelp) window.__rpHelp(true); return true; }
     if (e.key === 'h' || e.key === 'H') { setFocus(!document.body.classList.contains('rp-focus')); return true; }
     if (e.key === 'v' || e.key === 'V') { NP.toggle(); return true; }
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && track && track.fullActive) { seekSong(pos() + (e.key === 'ArrowRight' ? 5 : -5)); return true; }
     if (e.key === 'p' || e.key === 'P') { togglePower(); return true; }
+    if (e.key === 'u' || e.key === 'U') { if (window.__rpFullOpen) window.__rpFullOpen(true); return true; }
     if (e.key === 'd' || e.key === 'D') return setView('default');
     if (e.key === 'o' || e.key === 'O') return setView('top');
     if (e.key === 'f' || e.key === 'F') return setView('front');
@@ -1452,7 +1548,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     slider.position.z = st.pitch / 8 * SLHALF * TS;
     haze.uniforms.opacity.value += ((p ? 0.12 : 0) - haze.uniforms.opacity.value) * Math.min(1, dt * 3);
     if ((tick.n = (tick.n || 0) + 1) % 10 === 0) readout();
-    stepCam(dt); stepInset(); if (NP.open) NP.frame(now, dt); tickFlashes(now);
+    stepCam(dt); stepInset(); if (NP.open) NP.frame(now, dt); SEEK.update(); tickFlashes(now);
   }
 
   // ── search bar (iTunes catalog: 30-second previews with cover art) ──
@@ -1466,7 +1562,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
 #rp-ui input { all:unset; flex:1; min-width:0; color:var(--ink); font:inherit; font-size:13px; }
 #rp-ui input::placeholder { color:var(--dim); }
 #rp-ui kbd { font:inherit; font-size:10px; color:var(--dim); border:1px solid var(--line); border-radius:5px; padding:1px 5px; }
-#rp-ui .list { max-height:min(58vh,520px); overflow-y:auto; margin-top:6px; border:1px solid var(--line); border-radius:12px; background:var(--panel); backdrop-filter:blur(8px); overflow:hidden; }
+#rp-ui .list { max-height:min(58vh,520px); margin-top:6px; border:1px solid var(--line); border-radius:12px; background:var(--panel); backdrop-filter:blur(8px); overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; }
 #rp-ui .list[hidden], #rp-ui[hidden] { display:none; }
 #rp-ui .it { display:flex; align-items:center; gap:10px; padding:7px 10px; cursor:pointer; }
 #rp-ui .it img { flex:none; width:34px; height:34px; border-radius:5px; object-fit:cover; background:var(--bg); filter:grayscale(1); }
@@ -1563,6 +1659,7 @@ body.rp-focus #rp-now { display:block; }
         <span>Camera views: default, top, front</span><em><kbd>D</kbd> <kbd>O</kbd> <kbd>F</kbd></em>
         <span>Lyrics view: rotating disc in the middle, lyrics all around it (<kbd>L</kbd> switches the layout)</span><em><kbd>V</kbd></em>
         <span>Lyrics a little off? Click the line you are hearing (or use the arrow keys); it is remembered for that song</span><em><kbd>↑</kbd> <kbd>↓</kbd></em>
+        <span>Hear the whole song instead of the 30-second preview (YouTube key or your own audio file)</span><em><kbd>U</kbd></em>
         <span>Power saver: sharper edges and resolution are traded for less heat and battery use. It draws at 30 frames a second instead of 60, at lower resolution, with softer edge smoothing (phones and low-power computers start in it)</span><em><kbd>P</kbd></em>
         <span>Hide every control, leaving just the player and the music</span><em><kbd>H</kbd></em>
         <span>Light / dark theme</span><em><kbd>T</kbd></em>
@@ -1583,17 +1680,18 @@ body.rp-focus #rp-now { display:block; }
     const msg = t => { list.innerHTML = ''; const d = document.createElement('div'); d.className = 'msg'; d.textContent = t; list.appendChild(d); list.hidden = false; };
     const close = () => { list.hidden = true; results = []; };
     function paint() {
-      list.innerHTML = '';
+      const keep = list.scrollTop; list.innerHTML = '';
       results.forEach((r, i) => {
         const it = document.createElement('div'); it.className = 'it' + (i === sel ? ' on' : '');
-        const im = document.createElement('img'); im.alt = ''; im.src = r.thumb; it.appendChild(im);
+        const im = document.createElement('img'); im.alt = ''; im.loading = 'lazy'; im.src = r.thumb; it.appendChild(im);
         const d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span');
         b.textContent = r.title; s.textContent = `${r.artist} · ${r.album}`; d.append(b, s); it.appendChild(d);
         it.addEventListener('mousedown', e => { e.preventDefault(); choose(i); });
         it.addEventListener('mousemove', () => { if (sel !== i) { sel = i; [...list.children].forEach((c, j) => c.classList.toggle('on', j === i)); } });
         list.appendChild(it);
       });
-      list.hidden = !results.length;
+      list.hidden = !results.length; list.scrollTop = keep;                         // keep the scroll position, and keep the highlighted result in view
+      const el = list.children[sel]; if (el) { const top = el.offsetTop, bot = top + el.offsetHeight; if (top < list.scrollTop) list.scrollTop = top; else if (bot > list.scrollTop + list.clientHeight) list.scrollTop = bot - list.clientHeight; }
     }
     let jsonpN = 0;
     function jsonp(url, signal) {
@@ -1607,13 +1705,13 @@ body.rp-focus #rp-now { display:block; }
       });
     }
     const viaItunes = async (q, country, signal) => {
-      const url = 'https://itunes.apple.com/search?' + new URLSearchParams({ term: q, entity: 'song', limit: '20', country });
+      const url = 'https://itunes.apple.com/search?' + new URLSearchParams({ term: q, entity: 'song', limit: '50', country });
       let j; try { const r = await fetch(url, { signal }); j = await r.json(); } catch (e) { if (e && e.name === 'AbortError') throw e; j = await jsonp(url, signal); }
       return (j.results || []).filter(x => x.previewUrl).map(x => ({ title: x.trackName, artist: x.artistName, album: x.collectionName || 'Single',
         src: x.previewUrl, ms: x.trackTimeMillis || 0, thumb: x.artworkUrl60 || x.artworkUrl100, art: x.artworkUrl100 ? x.artworkUrl100.replace('100x100', '300x300') : '' }));
     };
     const viaDeezer = async (q, signal) => {
-      const j = await jsonp('https://api.deezer.com/search?' + new URLSearchParams({ q, limit: '20', output: 'jsonp' }), signal);
+      const j = await jsonp('https://api.deezer.com/search?' + new URLSearchParams({ q, limit: '40', output: 'jsonp' }), signal);
       return (j.data || []).filter(x => x.preview).map(x => ({ title: x.title, artist: x.artist.name, album: x.album.title,
         src: x.preview, ms: (x.duration || 0) * 1000, thumb: x.album.cover_small, art: x.album.cover_medium }));
     };
@@ -1621,7 +1719,7 @@ body.rp-focus #rp-now { display:block; }
     async function query(q, signal) {                                                       // India's store (Bollywood, Hindi, regional), the worldwide store and Deezer, all at once
       const got = await Promise.allSettled([viaItunes(q, 'IN', signal), viaItunes(q, 'US', signal), viaDeezer(q, signal)]), lists = got.map(g => g.status === 'fulfilled' ? g.value : []);
       if (got.every(g => g.status === 'rejected')) throw got[0].reason || new Error('net');
-      const out = [], seen = new Set(); for (let i = 0; out.length < 24; i++) { let any = false;
+      const out = [], seen = new Set(); for (let i = 0; out.length < 90; i++) { let any = false;
         for (const l of lists) if (i < l.length) { any = true; const k = norm(l[i]); if (!seen.has(k)) { seen.add(k); out.push(l[i]); } } if (!any) break; }
       return out;
     }
@@ -1654,6 +1752,7 @@ body.rp-focus #rp-now { display:block; }
     input.addEventListener('input', () => { clearTimeout(timer); const q = input.value.trim(); clr.hidden = !q; if (!q) { seq++; if (ctl) ctl.abort(); root.classList.remove('busy'); chips(); return; } timer = setTimeout(() => search(q), 340); });
     input.addEventListener('keydown', async e => {
       e.stopPropagation();
+      if (document.querySelector('#rp-help-ov:not([hidden]), #rp-full-ov:not([hidden])')) return;                                  // a window is open: it handles its own keys
       if (e.key === 'Escape') { input.value = ''; seq++; if (ctl) ctl.abort(); close(); closeBar(); }
       else if (e.key === 'ArrowDown' && results.length) { e.preventDefault(); sel = (sel + 1) % results.length; paint(); }
       else if (e.key === 'ArrowUp' && results.length) { e.preventDefault(); sel = (sel - 1 + results.length) % results.length; paint(); }
@@ -1828,6 +1927,8 @@ body.rp-focus #rp-now { display:block; }
 #rp-np.center .lb { width:6.2vh; font-size:1.6vh; }
 #rp-np .lay { position:absolute; left:calc(2.2vw + 5vh); top:2.6vh; height:3.6vh; padding:0 1.3vh; border:1px solid rgba(255,255,255,.14); border-radius:1.8vh; background:transparent; color:#8d8d8d; cursor:pointer; font:1.3vh/1 inherit; letter-spacing:.08em; opacity:.5; }
 #rp-np .lay:hover { opacity:1; color:#fff; }
+#rp-np .hintbar { position:absolute; left:50%; bottom:19vh; transform:translateX(-50%); max-width:min(64vw,720px); padding:1.1vh 2vh; border:1px solid var(--np-btn-line,rgba(255,255,255,.4)); border-radius:1.6vh; background:var(--np-card,rgba(18,18,20,.96)); color:var(--np-ink,#f1f1f1); font:500 1.5vh/1.5 Inter,-apple-system,system-ui,sans-serif; text-align:center; z-index:2; }
+#rp-np .hintbar[hidden] { display:none; }
 @media (max-width:720px) { #rp-np .lb { width:5vh; } }
 /* ---- theme (dark / light), clearly visible buttons, and button positions that depend on the layout ---- */
 #rp-np { --np-bg:#080808; --np-ink:#f1f1f1; --np-dim:#a2a2a2; --np-past:#f4f4f4; --np-fut:#4c4c4c; --np-off:#c4c4c4; --np-nx:#6a6a6a; --np-btn-bg:rgba(255,255,255,.12); --np-btn-bgh:rgba(255,255,255,.22); --np-btn-line:rgba(255,255,255,.42); --np-btn-ink:#f4f4f4; --np-card:rgba(18,18,20,.96); --np-grp:rgba(255,255,255,.06); --np-was:rgba(255,255,255,.08); --np-clock:#8e8e8e; background:var(--np-bg); color:var(--np-ink); }
@@ -1854,10 +1955,12 @@ body.rp-focus #rp-now { display:block; }
     const root = document.createElement('div'); root.id = 'rp-np'; root.hidden = true; root.setAttribute('role', 'region'); root.setAttribute('aria-label', 'Now playing');
     root.innerHTML = `<canvas></canvas><div class="wheel"></div><i class="mk"></i>
       <div class="meta"><b></b><span></span></div>
+      <div class="hintbar" hidden></div>
       <div class="topbtns">
         <button class="close" type="button" aria-label="Back to the record player" title="Back to the record player (Esc)">✕ <kbd>Esc</kbd></button>
         <button class="lay" type="button" title="Switch between disc-in-the-middle and disc-at-the-side (L)">LAYOUT <kbd>L</kbd></button>
         <button class="srch" type="button" title="Search for another song (/)">SEARCH <kbd>/</kbd></button>
+        <button class="full" type="button" title="Hear the 30-second preview or the whole song (U)"><span class="fl">PREVIEW</span> <kbd>U</kbd></button>
         <button class="thm" type="button" title="Light or dark (T)" aria-label="Switch between light and dark"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg> <kbd>T</kbd></button>
       </div>
       <div class="sync" hidden><span>lyrics timing</span><button type="button" data-a="m" aria-label="Lyrics later">−</button><em>+0.0s</em><button type="button" data-a="p" aria-label="Lyrics later">+</button><button type="button" class="ch" data-a="c" title="Try the next chorus" hidden>chorus ⟳</button></div>
@@ -1868,7 +1971,7 @@ body.rp-focus #rp-now { display:block; }
     document.body.appendChild(root);
     const cv = root.querySelector('canvas'), cx = cv.getContext('2d'), wheel = root.querySelector('.wheel');
     const mT = root.querySelector('.meta b'), mA = root.querySelector('.meta span'), ppB = root.querySelector('.pp'), clB = root.querySelector('.clock b'), clD = root.querySelector('.clock span');
-    const sync = root.querySelector('.sync'), syncV = sync.querySelector('em'), mk = root.querySelector('.mk'), layBtn = root.querySelector('.lay');
+    const hintBar = root.querySelector('.hintbar'), sync = root.querySelector('.sync'), syncV = sync.querySelector('em'), mk = root.querySelector('.mk'), layBtn = root.querySelector('.lay');
     const ICON_PAUSE = '<svg viewBox="0 0 16 16"><path d="M4.5 3h2.6v10H4.5zM8.9 3h2.6v10H8.9z"/></svg>', ICON_PLAY = '<svg viewBox="0 0 16 16"><path d="M5 3v10l8-5z"/></svg>';
 
     function labelTex(title, artist, pal) {                                          // pale paper label with text round the rim
@@ -1925,7 +2028,7 @@ body.rp-focus #rp-now { display:block; }
         { label: '', words: ['no', 'lyrics', 'found', 'for', 'this', 'song'].map(w => ({ text: w, t0: 0, grp: 0 })), t0: 18, t1: 30 }], off: 0, note: false, none: true };
     }
     async function fetchLyrics(t) {
-      try { const q = new URLSearchParams({ track_name: t.title, artist_name: t.artist }); const r = await fetch('https://lrclib.net/api/search?' + q), j = await r.json();
+      try { const q = new URLSearchParams({ track_name: t.title }); if (!(t.fileTrack && t.artist === 'Your file')) q.set('artist_name', t.artist); const r = await fetch('https://lrclib.net/api/search?' + q), j = await r.json();
         const hits = j || [], withSync = hits.filter(x => x.syncedLyrics), pool = withSync.length ? withSync : hits; if (!pool.length) return null;
         const want = t.ms ? t.ms / 1000 : 0, hit = want ? pool.slice().sort((x, y) => Math.abs((x.duration || 0) - want) - Math.abs((y.duration || 0) - want))[0] : pool[0];   // the version that is as long as this track
         return { synced: hit.syncedLyrics ? parseLrc(hit.syncedLyrics) : null, plain: hit.plainLyrics, dur: hit.duration }; } catch (e) { return null; }
@@ -1951,14 +2054,21 @@ body.rp-focus #rp-now { display:block; }
           if (!ab) { const alt = await altPreview(t); if (!alt) return null; ab = await (await fetch(alt)).arrayBuffer(); if (!(window.__rpUseAlt && window.__rpUseAlt(t, alt))) return null; }   // last resort: another copy that can be read, played instead
         }
         const buf = await new Promise((ok, no) => ac.decodeAudioData(ab, ok, no));
-        let x = buf.getChannelData(0), banded = false; const sr = buf.sampleRate;
-        if (buf.numberOfChannels > 1) { const rch = buf.getChannelData(1), m = new Float32Array(x.length); for (let i = 0; i < m.length; i++) m[i] = (x[i] + rch[i]) * 0.5; x = m; }   // the voice sits in the middle
-        const OC = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
-        if (OC) { try { const oc = new OC(1, x.length, sr), mb = oc.createBuffer(1, x.length, sr); mb.copyToChannel(x, 0); const src = oc.createBufferSource(); src.buffer = mb;
+        const sr = buf.sampleRate, stereo = buf.numberOfChannels > 1, OC = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext; let banded = false;
+        const band = async arr => {                                                // keep only the range where voices live (250 Hz to 3.8 kHz)
+          if (!OC) return null;
+          try { const oc = new OC(1, arr.length, sr), mb = oc.createBuffer(1, arr.length, sr); mb.copyToChannel(arr, 0); const src = oc.createBufferSource(); src.buffer = mb;
             const hp = oc.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 250; const lp = oc.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3800;
-            src.connect(hp); hp.connect(lp); lp.connect(oc.destination); src.start(); x = (await oc.startRendering()).getChannelData(0); banded = true; } catch (e2) {} }          // keep only the range where voices live
-        const hop = Math.round(sr * 0.01), win = Math.round(sr * 0.02), n = Math.floor((x.length - win) / hop), dur = buf.duration;
-        const e = new Float32Array(n); for (let i = 0; i < n; i++) { let sum = 0; const o = i * hop; if (banded) { for (let j = 0; j < win; j++) { const d = x[o + j]; sum += d * d; } } else { for (let j = 1; j < win; j++) { const d = x[o + j] - x[o + j - 1]; sum += d * d; } } e[i] = Math.sqrt(sum / win); }
+            src.connect(hp); hp.connect(lp); lp.connect(oc.destination); src.start(); return (await oc.startRendering()).getChannelData(0); } catch (e2) { return null; }
+        };
+        let Lc = buf.getChannelData(0), Rc = stereo ? buf.getChannelData(1) : null;
+        { const fl = await band(Lc), fr = stereo && fl ? await band(Rc) : null; if (fl && (!stereo || fr)) { Lc = fl; if (stereo) Rc = fr; banded = true; } }
+        const hop = Math.round(sr * 0.01), win = Math.round(sr * 0.02), n = Math.floor((Lc.length - win) / hop), dur = buf.duration;
+        const e = new Float32Array(n);
+        for (let i = 0; i < n; i++) { let sM = 0, sS = 0; const o = i * hop;                  // the voice is in the middle of the mix: take the centre, minus what is spread wide
+          if (banded) { for (let j = 0; j < win; j++) { const l = Lc[o + j], m_ = stereo ? (l + Rc[o + j]) * 0.5 : l, d_ = stereo ? (l - Rc[o + j]) * 0.5 : 0; sM += m_ * m_; sS += d_ * d_; } }
+          else { for (let j = 1; j < win; j++) { const l = Lc[o + j], l0 = Lc[o + j - 1], dm = stereo ? ((l + Rc[o + j]) - (l0 + Rc[o + j - 1])) * 0.5 : l - l0, ds = stereo ? ((l - Rc[o + j]) - (l0 - Rc[o + j - 1])) * 0.5 : 0; sM += dm * dm; sS += ds * ds; } }
+          e[i] = Math.max(0, Math.sqrt(sM / win) - 0.8 * Math.sqrt(sS / win)); }
         const sm = new Float32Array(n); for (let i = 0; i < n; i++) { let sum = 0, c = 0; for (let k = -4; k <= 4; k++) { const j = i + k; if (j >= 0 && j < n) { sum += e[j]; c++; } } sm[i] = sum / c; }
         const nov = new Float32Array(n); for (let i = 5; i < n - 5; i++) nov[i] = Math.max(0, sm[i + 4] - sm[i - 4]);                                  // how fast the sound swells
         let mean = 0; for (const v of nov) mean += v; mean /= n; let sd = 0; for (const v of nov) sd += (v - mean) * (v - mean); sd = Math.sqrt(sd / n) || 1;
@@ -1981,7 +2091,7 @@ body.rp-focus #rp-now { display:block; }
         return Math.max(0, best - 0.07);
       } catch (err) { return null; }
     }
-    const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (!t.syncP) t.syncP = t.lyricsP.then(res => res && res.synced && res.synced.length ? autoSync(t, res.synced, res.dur) : null); };
+    const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (!t.syncP && !fullMode) t.syncP = t.lyricsP.then(res => res && res.synced && res.synced.length ? autoSync(t, res.synced, res.dur) : null); };      // (no audio analysis is needed when the whole song plays)
     window.__rpPrep = prep;
 
     let palRGB = [[143, 134, 255]];
@@ -2014,22 +2124,25 @@ body.rp-focus #rp-now { display:block; }
       sync.hidden = !(l.note || l.approx); const chb = sync.querySelector('.ch'); if (chb) chb.hidden = !(l.cands && l.cands.length > 1); curPos = 0; lastWord = -1; lastLine = -1;
       fit(); M.el = null;
     }
-    const syncKeyOf = t => 'rp-sync:' + (t.artist + '|' + t.title).toLowerCase();
+    const syncKeyOf = t => 'rp-sync:' + (t.artist + '|' + t.title).toLowerCase() + (t.fullActive ? ':full' : '');
     const loadSync = t => { try { const v = localStorage.getItem(syncKeyOf(t)); return v == null ? null : +v; } catch (e) { return null; } };
     const saveSync = () => { try { if (track) localStorage.setItem(syncKeyOf(track), String(lyr.off)); } catch (e) {} };
     const showAdj = () => { syncV.textContent = 'clip from ' + fmt2(Math.max(0, lyr.off || 0)); };
     function rewindow(force) {                                                      // keep only the lines that are sung during the clip, and rebuild when the clip's position changes
       if (!lyr.note || !lyr.all) { if (force) build(lyr); return; }
-      const span = isFinite(au.duration) && au.duration > 1 ? au.duration : 30, o = lyr.off;
+      if (lyr.unsure) {                                                              // the clip's place in the song is not known yet: show every line, ready to be picked, and do not follow the music
+        if (lyr.lines !== lyr.all || force) { lyr.lines = lyr.all; lyr.winSig = 'all'; build(lyr); const gi = Math.max(0, lyr.all.findIndex(l => l.t1 > (lyr.off || 0))); lyr.browse = gi; curPos = gi; } return;
+      }
+      const span = lyr.full ? 1e6 : (isFinite(au.duration) && au.duration > 1 ? au.duration : 30), o = lyr.off;          // a whole song shows every line
       const keep = lyr.all.filter(l => l.t1 > o - 0.3 && l.t0 < o + span + 0.3), sig = keep.length + '|' + (keep.length ? keep[0].t0 : '');
       if (!force && sig === lyr.winSig) return; lyr.winSig = sig; lyr.lines = keep.length ? keep : lyr.all.slice(0, 1); build(lyr);
       const Tc = pos() + lyr.off + LEAD; let ci = 0; lyr.lines.forEach((l, i) => { if (Tc >= l.t0) ci = i; }); curPos = ci;
     }
-    function nextChorus() { if (!lyr.cands || lyr.cands.length < 2) return; lyr.ci = (lyr.ci + 1) % lyr.cands.length; lyr.off = lyr.cands[lyr.ci]; lyr.adj = 0; lyr.user = true; saveSync(); showAdj(); rewindow(); setSyncLbl(`chorus ${lyr.ci + 1} of ${lyr.cands.length}`); }
-    function adjust(dv) { if (!(lyr.note || lyr.approx)) return; lyr.off += dv; lyr.adj = (lyr.adj || 0) + dv; lyr.user = true; saveSync(); showAdj(); rewindow(); setSyncLbl('your timing'); }
+    function nextChorus() { if (!lyr.cands || lyr.cands.length < 2) return; lyr.ci = (lyr.ci + 1) % lyr.cands.length; lyr.off = lyr.cands[lyr.ci]; lyr.adj = 0; lyr.user = true; lyr.unsure = false; saveSync(); showAdj(); rewindow(); setSyncLbl(`chorus ${lyr.ci + 1} of ${lyr.cands.length}`); }
+    function adjust(dv) { if (!(lyr.note || lyr.approx)) return; lyr.off += dv; lyr.adj = (lyr.adj || 0) + dv; lyr.user = true; lyr.unsure = false; saveSync(); showAdj(); rewindow(); setSyncLbl('your timing'); }
     function alignTo(i) {                                                            // "this is the line I am hearing right now"
       const o = els[i]; if (!o || !(lyr.note || lyr.approx)) return; const newOff = o.line.t0 + 0.3 - (pos() + LEAD);
-      lyr.adj = (lyr.adj || 0) + (newOff - lyr.off); lyr.off = newOff; lyr.user = true; saveSync(); showAdj(); rewindow(); setSyncLbl('your timing'); }
+      lyr.adj = (lyr.adj || 0) + (newOff - lyr.off); lyr.off = newOff; lyr.user = true; lyr.unsure = false; saveSync(); showAdj(); rewindow(); setSyncLbl('your timing'); }
     const setSyncLbl = txt => { const sp = sync.querySelector('span'); if (sp) sp.textContent = txt || 'lyrics timing'; };
     function setTrack() {
       const t = track, img = cur.img; pal = palette(img); palRGB = pal.map(rgbOf); const seed = t ? t.title + t.artist : 'needle drop';
@@ -2038,12 +2151,24 @@ body.rp-focus #rp-now { display:block; }
       if (!t) { lyr = defaultLyrics(); build(lyr); return; }
       lyr = { lines: [{ label: '', words: [{ text: 'finding', t0: 0, grp: 0 }, { text: 'lyrics…', t0: 1, grp: 0 }], t0: 0, t1: 60 }], off: 0, note: false }; build(lyr);
       const mine = t; prep(mine); setSyncLbl('finding the timing…');
-      mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; const saved = loadSync(mine);
+      mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; if (mine.fullActive) { lyr.full = true; lyr.off = 0; } lyr.unsure = !!lyr.note && !mine.fullActive; lyr.syncState = 'pending'; const saved = loadSync(mine);
         if (saved != null && (lyr.note || lyr.approx)) { lyr.off = saved; lyr.user = true; rewindow(true); showAdj(); setSyncLbl('your timing'); return; }
         rewindow(true); showAdj();
+        if (lyr.full) { setSyncLbl('full song · lyrics start from the first line'); return; }
         setSyncLbl(lyr.note ? (lyr.cands && lyr.cands.length ? 'finding where the clip starts…' : 'finding the timing…') : lyr.approx ? 'timing is approximate · click the line you hear' : '');
-        mine.syncP.then(off => { if (track !== mine || !lyr.note || lyr.user) return; if (off != null) { lyr.off = off; rewindow(); showAdj(); setSyncLbl('found where the clip starts · in sync'); } else setSyncLbl(lyr.cands && lyr.cands.length > 1 ? 'couldn’t read the audio · guessed a chorus · try chorus ⟳ or click the line you hear' : 'couldn’t read the audio · click the line you hear'); }); });
+        afterSync(mine); });
     }
+    function afterSync(mine) {                                                       // when the audio analysis finishes, use its answer
+      if (!mine.syncP) return;
+      Promise.race([mine.syncP, new Promise(r => setTimeout(() => r(null), 30000))]).then(off => { if (track !== mine || !lyr.note || lyr.user || lyr.full) return; if (off != null) { lyr.off = off; lyr.unsure = false; rewindow(true); showAdj(); setSyncLbl('found where the clip starts · in sync'); } else { lyr.syncState = 'failed'; setSyncLbl('couldn’t read the audio · scroll to the line you hear and click it'); } });
+    }
+    function applyFullLyrics() {                                                     // the preview/full switch was flipped for the song that is playing
+      const t = track; if (!t || !lyr.all) return;
+      if (t.fullActive && !lyr.full) { lyr.full = true; lyr.adj = 0; const sv = loadSync(t); lyr.off = sv != null ? sv : 0; lyr.user = sv != null; rewindow(true); showAdj(); setSyncLbl(sv != null ? 'your timing' : 'full song · lyrics start from the first line'); }
+      else if (!t.fullActive && lyr.full) { lyr.full = false; lyr.adj = 0; const sv = loadSync(t), guess = lyr.cands && lyr.cands.length ? lyr.cands[lyr.ci || 0] : 0; lyr.off = sv != null ? sv : guess; lyr.user = sv != null; rewindow(true); showAdj();
+        if (sv != null) setSyncLbl('your timing'); else { setSyncLbl('finding where the clip starts…'); prep(t); afterSync(t); } }
+    }
+    window.__rpNPFull = applyFullLyrics;
 
     // ── drawing ──
     const sheenGrad = () => null;
@@ -2107,7 +2232,8 @@ body.rp-focus #rp-now { display:block; }
     function updateWheel(T, dt, g) {
       if (!els.length) return;
       let idx = 0; for (let i = 0; i < els.length; i++) if (T >= els[i].line.t0) idx = i;
-      idxNow = idx; { const TA = T + AHEAD; let iA = 0; for (let i = 0; i < els.length; i++) if (TA >= els[i].line.t0) iA = i; let wA = -1; els[iA].line.words.forEach((w2, k) => { if (TA >= w2.t0) wA = k; }); M.tl = iA; M.tw = Math.max(0, wA); }
+      if (lyr.unsure) idx = Math.max(0, Math.min(els.length - 1, Math.round(lyr.browse || 0)));
+      idxNow = idx; { const TA = T + AHEAD; let iA = 0; for (let i = 0; i < els.length; i++) if (TA >= els[i].line.t0) iA = i; let wA = -1; els[iA].line.words.forEach((w2, k) => { if (TA >= w2.t0) wA = k; }); M.tl = lyr.unsure ? -1 : iA; M.tw = Math.max(0, wA); }
       const target = lyr.none || lyr.lines.length < 2 ? 0 : idx; curPos += (target - curPos) * (1 - Math.exp(-dt * (REDUCED ? 60 : 6)));
       els.forEach((o, i) => { const d = i - curPos, ad = Math.abs(d);
         if (ad > g.maxd) { if (o.vis !== false) { o.el.style.display = 'none'; o.vis = false; } return; }          // anything out of range is always hidden
@@ -2117,7 +2243,7 @@ body.rp-focus #rp-now { display:block; }
         o.el.style.opacity = interp(OPS, Math.min(ad, OPS.length - 1.01)).toFixed(3); o.el.style.filter = ad < 0.05 ? 'none' : `blur(${interp(BLR, Math.min(ad, BLR.length - 1.01)).toFixed(2)}px)`;
         o.el.classList.toggle('off', i !== idx); o.el.classList.toggle('nx', i > idx);
         if (i !== idx && o.active) { o.ws.forEach(s2 => { s2.className = 'w'; }); o.active = false; }
-        if (i === idx) { o.active = true; let wi = -1; o.line.words.forEach((w2, k) => { if (T >= w2.t0) wi = k; }); o.wi = wi;
+        if (i === idx) { o.active = true; let wi = -1; o.line.words.forEach((w2, k) => { if (T >= w2.t0) wi = k; }); if (lyr.unsure) wi = o.line.words.length; o.wi = wi;
           o.ws.forEach((s, k) => { s.classList.toggle('past', k < wi); s.classList.toggle('cur', k === wi); s.classList.toggle('was', k === wi - 1); }); }
       });
     }
@@ -2144,6 +2270,7 @@ body.rp-focus #rp-now { display:block; }
       if (W !== innerWidth || H !== innerHeight) resize();
       const k = (track ? track.title + '|' + track.artist : 'def') + (cur.img ? 'i' : '');
       if (k !== key) { const had = npAnim && open && !REDUCED; npAnim = false; const old = { tex, lab: nxt.lab }; key = k; setTrack(); if (had) { npSwap = { t: 0, old }; wheel.classList.remove('in'); void wheel.offsetWidth; wheel.classList.add('in'); } }
+      { const hb = hintBar; const show = !!lyr.unsure; if (hb.hidden === show) hb.hidden = !show; if (show) { const msg = lyr.syncState === 'failed' ? 'I couldn’t tell which part of the song this 30-second clip is, so the lyrics are not following it yet. Scroll to the line you are hearing and click it, or use the full song (U).' : 'Finding where this 30-second clip starts in the song…'; if (hb.textContent !== msg) hb.textContent = msg; } }
       if (lyr.note && !lyr.winDur && isFinite(au.duration) && au.duration > 1) { lyr.winDur = true; rewindow(); }          // the clip's real length is known now
       const t = pos(), d = dur(), p = Math.max(0, Math.min(1, t / d)), pn = performance.now();
       if (t !== clk.a) { clk.a = t; clk.s = pn; }                                    // the audio clock only ticks every so often: carry it forward smoothly between ticks
@@ -2181,12 +2308,14 @@ body.rp-focus #rp-now { display:block; }
     tp.addEventListener('pointerdown', e => { const b = e.target.closest('button'); if (!b || e.button !== 0) return; e.preventDefault(); tpAt = performance.now(); tpAct(b.dataset.a); });      // act on the press itself: no waiting for the click
     tp.addEventListener('click', e => { const b = e.target.closest('button'); if (!b || performance.now() - tpAt < 700) return; tpAct(b.dataset.a); });                   // keyboard activation
     tp.querySelectorAll('button').forEach(b => { b.addEventListener('pointerenter', () => fillTip(b)); b.addEventListener('focus', () => fillTip(b)); });
+    root.querySelector('.full').addEventListener('click', () => { if (window.__rpFullOpen) window.__rpFullOpen(true); });
     root.querySelector('.thm').addEventListener('click', () => { const b = document.getElementById('theme'); if (b) b.click(); });
+    root.addEventListener('wheel', e => { if (!lyr.unsure || !els.length) return; e.preventDefault(); lyr.browse = Math.max(0, Math.min(els.length - 1, (lyr.browse || 0) + e.deltaY / 110)); }, { passive: false });
     root.querySelector('.srch').addEventListener('click', () => { if (window.__rpSearch) window.__rpSearch(); });
     sync.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.a === 'c') nextChorus(); else adjust(b.dataset.a === 'p' ? 0.5 : -0.5); });
     wheel.addEventListener('click', e => { const el = e.target.closest('.ln'); if (!el) return; alignTo(els.findIndex(o => o.el === el)); });
     addEventListener('keydown', e => { if (!open) return; const tg = e.target; if ((tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.isContentEditable)) || e.ctrlKey || e.metaKey || e.altKey) return;       // typing a song name must not trigger shortcuts
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggle(false); } else if (e.key === 'l' || e.key === 'L') { setLayout(layout === 'center' ? 'side' : 'center'); } else if (e.key === '[' || e.key === ']') adjust(e.key === ']' ? 0.5 : -0.5); else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); alignTo(idxNow + 1); } else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); alignTo(idxNow - 1); } }, true);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggle(false); } else if (e.key === 'l' || e.key === 'L') { setLayout(layout === 'center' ? 'side' : 'center'); } else if (e.key === '[' || e.key === ']') adjust(e.key === ']' ? 0.5 : -0.5); else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); (lyr.unsure ? (lyr.browse = Math.min(els.length - 1, Math.round(lyr.browse || 0) + 1)) : alignTo(idxNow + 1)); } else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); (lyr.unsure ? (lyr.browse = Math.max(0, Math.round(lyr.browse || 0) - 1)) : alignTo(idxNow - 1)); } }, true);
     cv.addEventListener('pointerdown', e => { if (e.button !== 0) return; const g = geom(), dx = e.clientX - g.Cx, dy = e.clientY - g.Cy; if (Math.hypot(dx, dy) > g.R || busy()) return; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; drag = { kind: 'spin2d', a: Math.atan2(dy, dx), dAng: 0, moved: true, x: e.clientX, y: e.clientY }; });
     cv.addEventListener('pointermove', e => { if (!drag || drag.kind !== 'spin2d') return; const g = geom(), a = Math.atan2(e.clientY - g.Cy, e.clientX - g.Cx), d = ((a - drag.a) + Math.PI * 3) % (Math.PI * 2) - Math.PI; rotA -= d; drag.dAng -= d; drag.a = a; });
     const up = () => { if (drag && drag.kind === 'spin2d') { drag = null; cv.style.cursor = ''; } };
@@ -2196,12 +2325,101 @@ body.rp-focus #rp-now { display:block; }
     return { frame, toggle, root, moving: () => open && !npStill, get open() { return open; } };
   })();
 
+  // ── the Full song window: switch between the 30-second preview and the whole song ──
+  const FULL = (() => {
+    const css = document.createElement('style');
+    css.textContent = `
+#rp-full-ov { position:fixed; inset:0; z-index:80; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(10,11,12,.4); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); animation:rpfade .18s ease; }
+:root[data-theme="light"] #rp-full-ov { background:rgba(238,234,227,.5); }
+#rp-full-ov[hidden] { display:none; }
+#rp-full-ov .card { position:relative; width:min(600px,100%); max-height:min(88vh,780px); overflow:auto; padding:28px 30px 24px; border:1px solid var(--line); border-radius:18px; background:var(--panel); backdrop-filter:blur(14px); box-shadow:0 28px 80px rgba(0,0,0,.34); font:12.5px/1.7 ui-monospace,"SF Mono",Menlo,Consolas,monospace; color:var(--ink); animation:rppop .22s ease; }
+#rp-full-ov h2 { display:flex; align-items:center; gap:10px; margin:0 0 4px; font-size:13px; font-weight:600; letter-spacing:.22em; text-transform:uppercase; } #rp-full-ov h2 i { width:8px; height:8px; border-radius:50%; background:var(--accent); }
+#rp-full-ov h3 { margin:20px 0 6px; font-size:10.5px; font-weight:600; letter-spacing:.2em; text-transform:uppercase; color:var(--dim); }
+#rp-full-ov p { margin:0 0 8px; } #rp-full-ov .lead, #rp-full-ov .st { color:var(--dim); } #rp-full-ov a { color:var(--accent); }
+#rp-full-ov .x { position:absolute; top:14px; right:14px; width:28px; height:28px; border:1px solid var(--line); border-radius:50%; background:transparent; color:var(--dim); cursor:pointer; font:13px/1 inherit; } #rp-full-ov .x:hover { color:var(--ink); border-color:var(--accent); }
+#rp-full-ov .seg { display:flex; margin:14px 0 4px; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+#rp-full-ov .seg button { flex:1; padding:10px 8px; border:0; background:transparent; color:var(--dim); font:inherit; cursor:pointer; } #rp-full-ov .seg button.on { background:var(--accent); color:#111; font-weight:600; }
+#rp-full-ov .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; } #rp-full-ov .row input[type=password] { flex:1; min-width:180px; padding:9px 11px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); font:inherit; }
+#rp-full-ov .go { padding:9px 14px; border:1px solid var(--line); border-radius:10px; background:transparent; color:var(--ink); font:inherit; cursor:pointer; } #rp-full-ov .go:hover { border-color:var(--accent); }
+#rp-dock #rp-fullb.on { color:var(--ink); border-color:var(--accent); }
+#rp-yt { position:fixed; z-index:46; left:16px; bottom:76px; width:320px; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:#000; box-shadow:0 12px 40px rgba(0,0,0,.4); }
+#rp-yt[hidden] { display:none; } #rp-yt .hd { padding:5px 10px; font:10.5px ui-monospace,Menlo,Consolas,monospace; letter-spacing:.1em; color:#bbb; background:#111; } #rp-yt iframe { display:block; width:320px; height:180px; }`;
+    document.head.appendChild(css);
+    const ov = document.createElement('div'); ov.id = 'rp-full-ov'; ov.hidden = true; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Full song or 30-second preview');
+    ov.innerHTML = `<div class="card"><button class="x" type="button" aria-label="Close">✕</button>
+      <h2><i></i>Full song</h2>
+      <p class="lead">Music catalogues only share a 30-second preview of each song. To hear a whole song, connect one of the two sources below. With the whole song playing, the lyrics need no syncing: they start from the first line.</p>
+      <div class="seg"><button type="button" data-m="0">30-second preview</button><button type="button" data-m="1">Full song</button></div>
+      <p class="st now"></p>
+      <h3>Source 1 · YouTube (the whole song, with its video)</h3>
+      <p>Paste a free YouTube Data API key. Get one at <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Google Cloud</a>: create a project, enable “YouTube Data API v3”, then create an API key. It is saved only in this browser. YouTube plays in its own small player (bottom left), and it only works when this page is opened from a web address (http or https), not as a file on your computer.</p>
+      <div class="row"><input type="password" class="key" placeholder="YouTube API key" autocomplete="off" spellcheck="false"><button class="go" type="button" data-a="key">Save</button></div>
+      <p class="st keyst"></p>
+      <h3>Source 2 · an audio file you already have</h3>
+      <p>Choose any audio file. The record on the deck plays it; there is no need to pick a song first. If a song from the search is already on the deck, its audio becomes your file. It plays from your computer and nothing is uploaded. A name like “Artist - Title.mp3” lets the lyrics be found.</p>
+      <div class="row"><button class="go" type="button" data-a="file">Choose audio file…</button><span class="st filest"></span></div>
+      <input type="file" accept="audio/*" hidden></div>`;
+    document.body.appendChild(ov);
+    const q = sel => ov.querySelector(sel), now = q('.now'), keyIn = q('.key'), keySt = q('.keyst'), fileIn = q('input[type=file]'), fileSt = q('.filest'), segBtns = [...ov.querySelectorAll('.seg button')];
+    const ICON = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M6.6 5.4v5.2L11 8z"/></svg>';
+    const dockBtn = document.createElement('button'); dockBtn.id = 'rp-fullb'; dockBtn.type = 'button'; dockBtn.title = 'Hear the 30-second preview or the whole song (U)';
+    const dock = document.getElementById('rp-dock'); if (dock) dock.insertBefore(dockBtn, document.getElementById('rp-help') || null);
+    function ui() {
+      const t = pending || track, using = !!(t && t.fullActive);
+      dockBtn.innerHTML = ICON + (fullMode ? 'Full song' : '30s preview'); dockBtn.classList.toggle('on', !!fullMode);
+      const fl = document.querySelector('#rp-np .full .fl'); if (fl) fl.textContent = fullMode ? 'FULL SONG' : 'PREVIEW';
+      segBtns.forEach(b => b.classList.toggle('on', (b.dataset.m === '1') === !!fullMode));
+      keySt.textContent = getYtKey() ? 'A key is saved in this browser.' : 'No key saved yet.';
+      fileSt.textContent = t && t.fullSrc && t.fullSrc.kind === 'file' ? 'Using: ' + t.fullSrc.name : t ? 'For “' + t.title + '”' : 'Plays on the record that is on the deck.';
+      now.textContent = !t ? 'No song is loaded yet.' : using ? (t.fullSrc.kind === 'yt' ? 'Playing the whole song from YouTube.' : 'Playing the whole song from your file.') : fullMode ? 'Looking for a whole-song source for this song…' : 'Playing the 30-second preview.';
+    }
+    function open(on) { ov.hidden = on === false; if (!ov.hidden) { ui(); q('.x').focus(); } else dockBtn.blur(); }
+    window.__rpFullOpen = open; window.__rpFullUI = ui;
+    dockBtn.addEventListener('click', () => open(true)); q('.x').addEventListener('click', () => open(false)); ov.addEventListener('mousedown', e => { if (e.target === ov) open(false); });
+    addEventListener('keydown', e => { if (!ov.hidden && (e.key === 'Escape' || e.key === 'u' || e.key === 'U') && !(e.target && e.target.tagName === 'INPUT')) { e.preventDefault(); e.stopPropagation(); open(false); } }, true);
+    segBtns.forEach(b => b.addEventListener('click', () => setFullMode(b.dataset.m === '1')));
+    q('[data-a=key]').addEventListener('click', () => { try { localStorage.setItem('rp-ytkey', keyIn.value.trim()); } catch (e) {} keyIn.value = ''; const t = pending || track; if (t) t.fullSrc = null; if (fullMode && t) applyFull(t); ui(); toast('Key saved.'); });
+    q('[data-a=file]').addEventListener('click', () => fileIn.click());
+    fileIn.addEventListener('change', () => { const f = fileIn.files && fileIn.files[0]; if (f) { chooseFile(f); open(false); toast('Playing “' + f.name + '” from your computer.'); } fileIn.value = ''; ui(); });
+    ui();
+    return { open };
+  })();
+
+  // ── the song timeline: appears when the whole song plays, in both views ──
+  const SEEK = (() => {
+    const css = document.createElement('style');
+    css.textContent = `
+#rp-seek { position:fixed; z-index:7; left:50%; bottom:58px; transform:translateX(-50%); width:min(560px,70vw); display:flex; align-items:center; gap:10px; padding:6px 14px; border:1px solid var(--line); border-radius:14px; background:var(--panel); backdrop-filter:blur(8px); font:11px ui-monospace,"SF Mono",Menlo,Consolas,monospace; color:var(--dim); font-variant-numeric:tabular-nums; }
+#rp-seek[hidden], #rp-np .seek[hidden] { display:none; } body.rp-focus #rp-seek { display:none; }
+#rp-seek input[type=range], #rp-np .seek input[type=range] { flex:1; height:18px; margin:0; cursor:pointer; accent-color:var(--accent,#ff9a3c); }
+#rp-np .seek { position:absolute; left:50%; bottom:11.6vh; transform:translateX(-50%); width:min(46vw,560px); display:flex; align-items:center; gap:1.2vh; font-size:1.4vh; color:var(--np-dim); font-variant-numeric:tabular-nums; z-index:2; }`;
+    document.head.appendChild(css);
+    const mkBar = (cls, id) => { const b = document.createElement('div'); if (id) b.id = id; b.className = cls; b.hidden = true; b.innerHTML = '<span class="a">0:00</span><input type="range" min="0" max="1000" value="0" aria-label="Song position"><span class="b">0:00</span>'; return b; };
+    const main = mkBar('', 'rp-seek'); document.body.appendChild(main);
+    const nroot = document.getElementById('rp-np'), inp = mkBar('seek'); if (nroot) nroot.appendChild(inp);
+    const f = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const bars = [main, inp].map(el => ({ el, a: el.querySelector('.a'), r: el.querySelector('input'), b: el.querySelector('.b'), drag: false, la: '', lb: '' }));
+    bars.forEach(x => {
+      x.r.addEventListener('pointerdown', () => { x.drag = true; });
+      x.r.addEventListener('input', () => { x.drag = true; if (isFinite(au.duration)) x.a.textContent = f(+x.r.value / 1000 * au.duration); });
+      x.r.addEventListener('change', () => { if (isFinite(au.duration)) seekSong(+x.r.value / 1000 * au.duration); x.drag = false; });
+      x.r.addEventListener('pointerup', () => { setTimeout(() => { x.drag = false; }, 50); });
+    });
+    function update() {
+      const on = !!(track && track.fullActive && isFinite(au.duration) && au.duration > 1), d = au.duration;
+      bars.forEach((x, i) => { const show = on && (i === 0 ? !NP.open : NP.open); if (x.el.hidden === show) x.el.hidden = !show; if (!show) return;
+        if (!x.drag) { const p = pos(); x.r.value = String(Math.round(Math.max(0, Math.min(1, p / d)) * 1000)); const ta = f(p); if (ta !== x.la) { x.la = ta; x.a.textContent = ta; } }
+        const tb = f(d); if (tb !== x.lb) { x.lb = tb; x.b.textContent = tb; } });
+    }
+    return { update };
+  })();
+
   themeHooks.push(t => { vinylMat.uniforms.uDark.value = 1; crateMat.color.set(t === 'light' ? 0xb27a47 : 0x5a3e29); pilotMat.color.set(t === 'light' ? 0x6a6f76 : 0x2b2e30); ledMats.forEach(m => m.color.set(t === 'light' ? 0x6a6f76 : 0x2b2e30)); rimMat.color.set(t === 'light' ? 0xd3d7db : 0x9ba0a5); drawLabel(cur); drawLabel(nxt); drawSleeve(cs); crate.forEach(drawSleeve); render(); });
   drawLabel(cur); drawLabel(nxt); drawSleeve(cs); crate.forEach(drawSleeve); layout(); render();
   return { group: g0, key, click, tick, readout,
     stop: () => { st.on = false; if (st.mode !== 'rest') st.mode = 'return'; render(); },
     demo: () => { if (!busy() && !st.on) startStop(); },
-    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
+    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Full song or preview', 'U', () => FULL.open(true)], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
     view: { target: W(110, 130, 22), dist: VIEW_DIST },
     info: '<h2>Record player</h2><p>Type any song or artist in the search bar and pick a result: the platter stops, the old record lifts off and flies away, the album sleeve pops out of the crate of records, the new record slides out of it and is lowered onto the spindle, then the platter spins up, the arm cues itself and the music plays. With no song chosen the blank record plays a built-in lo-fi loop. Songs play as real 30-second previews, and the arm tracks across the groove as it plays. Drag the record to spin or scratch it, drag the pitch slider or the volume knob, or drag the tonearm and drop it anywhere on the record to play from there. 33 / 45 change the speed. H hides every control and leaves just the player and the music. Needs an internet connection for search and audio.</p>',
     hint: '' };

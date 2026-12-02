@@ -1931,7 +1931,7 @@ body.rp-focus #rp-now { display:block; }
 #rp-np.center .lb { width:6.2vh; font-size:1.6vh; }
 #rp-np .lay { position:absolute; left:calc(2.2vw + 5vh); top:2.6vh; height:3.6vh; padding:0 1.3vh; border:1px solid rgba(255,255,255,.14); border-radius:1.8vh; background:transparent; color:#8d8d8d; cursor:pointer; font:1.3vh/1 inherit; letter-spacing:.08em; opacity:.5; }
 #rp-np .lay:hover { opacity:1; color:#fff; }
-#rp-np .hintbar { position:absolute; left:50%; bottom:19vh; transform:translateX(-50%); max-width:min(64vw,720px); padding:1.1vh 2vh; border:1px solid var(--np-btn-line,rgba(255,255,255,.4)); border-radius:1.6vh; background:var(--np-card,rgba(18,18,20,.96)); color:var(--np-ink,#f1f1f1); font:500 1.5vh/1.5 Inter,-apple-system,system-ui,sans-serif; text-align:center; z-index:2; }
+#rp-np .hintbar { border-color:transparent !important; background:transparent !important; color:var(--np-dim) !important; box-shadow:none; position:absolute; left:50%; bottom:19vh; transform:translateX(-50%); max-width:min(64vw,720px); padding:1.1vh 2vh; border:1px solid var(--np-btn-line,rgba(255,255,255,.4)); border-radius:1.6vh; background:var(--np-card,rgba(18,18,20,.96)); color:var(--np-ink,#f1f1f1); font:500 1.5vh/1.5 Inter,-apple-system,system-ui,sans-serif; text-align:center; z-index:2; }
 #rp-np .hintbar[hidden] { display:none; }
 #rp-np .hintbar .retry { margin-left:1.4vh; padding:.6vh 1.5vh; border:1px solid var(--np-btn-line,rgba(255,255,255,.4)); border-radius:1.3vh; background:var(--np-btn-bg,rgba(255,255,255,.12)); color:var(--np-btn-ink,#f4f4f4); font:inherit; cursor:pointer; } #rp-np .hintbar .retry[hidden] { display:none; }
 @media (max-width:720px) { #rp-np .lb { width:5vh; } }
@@ -2092,14 +2092,15 @@ body.rp-focus #rp-now { display:block; }
         const scores = []; for (let off = 0; off <= maxOff; off += 0.1) scores.push(score(off));
         let bi = 0; scores.forEach((v, i) => { if (v > scores[bi]) bi = i; }); const sorted = scores.slice().sort((p, q) => p - q), med = sorted[Math.floor(sorted.length / 2)];
         let cOff = null, cBest = -9; chorusBlocks(synced).forEach(b => { for (let off = Math.max(0, b.t - 10); off <= Math.min(maxOff, b.t + 3); off += 0.1) { const v = score(off) + 0.4 - 0.01 * Math.abs(b.t - (songDur || 0) * 0.42); if (v > cBest) { cBest = v; cOff = off; } } });
-        let best, bs; if (cOff != null && cBest >= 0.6 && cBest >= scores[bi] * 0.9) { best = cOff; bs = cBest; }          // a chorus-aligned fit that is nearly as good as the best fit anywhere wins
-        else if (scores[bi] >= 0.6 && scores[bi] - med >= 0.6) { best = bi * 0.1; bs = scores[bi]; }
-        else return null;                                                          // not convincing: say so instead of guessing
-        bs = score(best);
+        if (scores[bi] <= -9) return null;                                          // no stretch of the song holds enough lines to compare: nothing to go on
+        let best, sure = true;
+        if (cOff != null && cBest >= 0.6 && cBest >= scores[bi] * 0.9) best = cOff;
+        else { best = bi * 0.1; if (!(scores[bi] >= 0.6 && scores[bi] - med >= 0.6)) sure = false; }
+        let bs = score(best);
         for (let off = Math.max(0, best - 0.5); off <= Math.min(maxOff, best + 0.5); off += 0.02) { const v = score(off); if (v > bs) { bs = v; best = off; } }          // a finer look around the best place
         let second = -9; scores.forEach((v, i) => { if (Math.abs(i * 0.1 - best) > 4 && v > second) second = v; });
-        if (bs - second < Math.max(0.4, 0.06 * Math.abs(bs))) return null;           // two different places fit about equally well: not sure enough to show lyrics
-        return Math.max(0, best - 0.07);
+        if (bs - second < Math.max(0.4, 0.06 * Math.abs(bs))) sure = false;          // another place fits almost as well: still the best match, just less certain
+        return { off: Math.max(0, best - 0.07), sure };
       } catch (err) { return null; }
     }
     const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (!t.syncP && !fullMode) t.syncP = t.lyricsP.then(res => res && res.synced && res.synced.length ? autoSync(t, res.synced, res.dur) : null); };      // (no audio analysis is needed when the whole song plays)
@@ -2162,18 +2163,23 @@ body.rp-focus #rp-now { display:block; }
       if (!t) { lyr = defaultLyrics(); build(lyr); return; }
       lyr = { lines: [{ label: '', words: [{ text: 'finding', t0: 0, grp: 0 }, { text: 'lyrics…', t0: 1, grp: 0 }], t0: 0, t1: 60 }], off: 0, note: false }; build(lyr);
       const mine = t; prep(mine); setSyncLbl('finding the timing…');
-      mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; if (mine.fullActive) { lyr.full = true; lyr.off = 0; } lyr.unsure = !!lyr.note && !mine.fullActive; lyr.syncState = 'pending'; const saved = loadSync(mine);
+      mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; if (mine.fullActive) { lyr.full = true; lyr.off = 0; } lyr.unsure = false; lyr.finding = !!lyr.note && !mine.fullActive && loadSync(mine) == null; lyr.syncState = 'pending'; const saved = loadSync(mine);
         if (saved != null && (lyr.note || lyr.approx)) { lyr.off = saved; lyr.user = true; rewindow(true); showAdj(); setSyncLbl('your timing'); return; }
         rewindow(true); showAdj();
         if (lyr.full) { setSyncLbl('full song · lyrics start from the first line'); return; }
-        setSyncLbl(lyr.note ? (lyr.cands && lyr.cands.length ? 'finding where the clip starts…' : 'finding the timing…') : lyr.approx ? 'timing is approximate · click the line you hear' : '');
+        setSyncLbl(lyr.note ? 'listening to the clip to find its place in the song…' : lyr.approx ? 'timing is approximate · click the line you hear' : '');
         afterSync(mine); });
     }
-    function afterSync(mine) {                                                       // when the audio analysis finishes, use its answer
-      if (!mine.syncP) return;
-      Promise.race([mine.syncP, new Promise(r => setTimeout(() => r(null), 30000))]).then(off => { if (track !== mine || !lyr.note || lyr.user || lyr.full) return; if (off != null) { lyr.off = off; lyr.unsure = false; rewindow(true); showAdj(); setSyncLbl('found where the clip starts · in sync'); } else { lyr.syncState = 'failed'; setSyncLbl('couldn’t read the audio · scroll to the line you hear and click it'); } });
+    function afterSync(mine) {                                                       // when the audio analysis finishes, follow its answer
+      if (!mine.syncP) { lyr.finding = false; return; }
+      Promise.race([mine.syncP, new Promise(r => setTimeout(() => r(null), 30000))]).then(res => {
+        if (track !== mine || !lyr.note || lyr.full) return; lyr.finding = false;
+        if (lyr.user) return;                                                       // you already set it yourself
+        if (res && typeof res.off === 'number') { lyr.off = res.off; rewindow(true); showAdj(); setSyncLbl(res.sure ? 'in sync with the audio' : 'best match to the audio'); }
+        else setSyncLbl('estimated · the audio could not be read · click a line to correct it');
+      });
     }
-    function retrySync() { const t = track; if (!t || !lyr.note) return; t.syncP = null; lyr.syncState = 'pending'; lyr.unsure = true; setSyncLbl('listening to the clip again…'); prep(t); afterSync(t); }
+    function retrySync() { const t = track; if (!t || !lyr.note) return; t.syncP = null; lyr.syncState = 'pending'; lyr.finding = true; setSyncLbl('listening to the clip again…'); prep(t); afterSync(t); }
     function applyFullLyrics() {                                                     // the preview/full switch was flipped for the song that is playing
       const t = track; if (!t || !lyr.all) return;
       if (t.fullActive && !lyr.full) { lyr.full = true; lyr.adj = 0; const sv = loadSync(t); lyr.off = sv != null ? sv : 0; lyr.user = sv != null; rewindow(true); showAdj(); setSyncLbl(sv != null ? 'your timing' : 'full song · lyrics start from the first line'); }
@@ -2282,9 +2288,7 @@ body.rp-focus #rp-now { display:block; }
       if (W !== innerWidth || H !== innerHeight) resize();
       const k = (track ? track.title + '|' + track.artist : 'def') + (cur.img ? 'i' : '');
       if (k !== key) { const had = npAnim && open && !REDUCED; npAnim = false; const old = { tex, lab: nxt.lab }; key = k; setTrack(); if (had) { npSwap = { t: 0, old }; wheel.classList.remove('in'); void wheel.offsetWidth; wheel.classList.add('in'); } }
-      { const show = !!lyr.unsure, failed = lyr.syncState === 'failed', pend = show && !failed;                // lines are not shown until they match the clip
-        if (hintBar.hidden === show) hintBar.hidden = !show; if (retryBtn.hidden === failed) retryBtn.hidden = !failed; wheel.style.visibility = pend ? 'hidden' : '';
-        if (show) { const msg = failed ? 'I couldn’t tell which part of the song this 30-second clip is, so the lyrics are not following it yet. Scroll to the line you are hearing and click it, or switch on the full song (U).' : 'Listening to the clip to find exactly where it starts in the song… this can take a few seconds.'; if (hintMsg.textContent !== msg) hintMsg.textContent = msg; } }
+      { const show = !!lyr.finding; if (hintBar.hidden === show) hintBar.hidden = !show; wheel.style.visibility = show ? 'hidden' : ''; if (show && hintMsg.textContent !== 'Finding where these lyrics belong in the song…') hintMsg.textContent = 'Finding where these lyrics belong in the song…'; }
       if (lyr.note && !lyr.winDur && isFinite(au.duration) && au.duration > 1) { lyr.winDur = true; rewindow(); }          // the clip's real length is known now
       const t = pos(), d = dur(), p = Math.max(0, Math.min(1, t / d)), pn = performance.now();
       if (t !== clk.a) { clk.a = t; clk.s = pn; }                                    // the audio clock only ticks every so often: carry it forward smoothly between ticks

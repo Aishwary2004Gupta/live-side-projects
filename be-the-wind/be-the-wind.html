@@ -18,7 +18,7 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #06121c;
+        background: #495841;
         font:
           14px system-ui,
           Arial;
@@ -30,7 +30,7 @@
         align-items: center;
         justify-content: center;
         overflow: hidden;
-        background: #06121c;
+        background: #495841;
       }
       canvas {
         display: block;
@@ -303,10 +303,10 @@
         tilt: 100,
         minWidth: 100,
         bulk: 1.5,
-        scale: 1.5,
-        shadow: 9,
+        scale: 1.2,
+        shadow: 19,
         soft: 7,
-        occlude: 60,
+        occlude: 55,
         compression: 8,
         flutter: 2.0,
         bgOpacity: 100,
@@ -343,371 +343,6 @@
         fpsFrames = 0,
         fpsLast = 0,
         fps = 0;
-
-      /* ===================== NIGHT-STORM / "VIDEO LOOK" LAYER ===================== */
-      const GROUND_Y = 1590, TRUNK_X = 659, ANCHOR_Y = 1599, ZOOM = 1.2;
-      let lastAdapt = 0, sprites = [], drift = [], gustNow = 0, windDY = 0;
-      function rng(seed) {
-        let a = seed >>> 0;
-        return () => {
-          a = (a + 0x6d2b79f5) >>> 0;
-          let t = a;
-          t = Math.imul(t ^ (t >>> 15), t | 1);
-          t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-        };
-      }
-      function variantFor(a, i) {
-        const dn = Math.max(0, Math.min(1, (a[5] - depthMin) / Math.max(1e-6, depthMax - depthMin)));
-        const h = (Math.sin(i * 12.9898) * 43758.5453) % 1;
-        const r = dn * 0.55 + Math.abs(h) * 0.45;
-        return r < 0.34 ? 0 : r < 0.68 ? 1 : 2;
-      }
-      // Gusts: slow envelope that drives crown sway and loose leaves.
-      function gustAt(t) {
-        const g = Math.sin(t * 0.00042) * 0.75 + Math.sin(t * 0.00113 + 1.3) * 0.5;
-        return Math.min(1, Math.pow(Math.max(0, g), 1.4));
-      }
-      // Travelling wave across the crown; the top moves more than the bottom.
-      function ambient(bx, by, seed) {
-        const h = Math.max(0, Math.min(1, (GROUND_Y - by) / 1000));
-        const amp = (3 + 9 * gustNow) * (0.25 + 0.75 * h);
-        const a = Math.sin(simTime * 0.0011 - bx * 0.0042 + seed * 0.35);
-        const b = Math.sin(simTime * 0.0027 - bx * 0.0075 - by * 0.003 + seed);
-        windDY = amp * 0.18 * b;
-        return amp * (0.45 + 0.4 * a + 0.2 * b);
-      }
-      // Fuller crown: fill the hull of the original foliage and add companion leaves.
-      function hullOf(pts) {
-        pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-        const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-        const lo = [];
-        for (const p of pts) {
-          while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop();
-          lo.push(p);
-        }
-        const up = [];
-        for (let i = pts.length - 1; i >= 0; i--) {
-          const p = pts[i];
-          while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop();
-          up.push(p);
-        }
-        lo.pop();
-        up.pop();
-        return lo.concat(up);
-      }
-      function inHull(h, x, y) {
-        for (let i = 0; i < h.length; i++) {
-          const a = h[i], b = h[(i + 1) % h.length];
-          if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) return false;
-        }
-        return true;
-      }
-      function zoomItems(items, Z) {
-        return items.map((it) => {
-          const c = it.slice();
-          c[0] = TRUNK_X + (it[0] - TRUNK_X) * Z;
-          c[1] = ANCHOR_Y + (it[1] - ANCHOR_Y) * Z;
-          c[2] = it[2] * Z; c[3] = it[3] * Z;
-          return c;
-        });
-      }
-      function densify(items) {
-        const cx = items.reduce((s, i) => s + i[0], 0) / items.length, cy = items.reduce((s, i) => s + i[1], 0) / items.length;
-        const r = rng(1234), out = [];
-        const pts = items.map((i) => [i[0], i[1]]);
-        const hull = hullOf(pts);
-        for (const it of items) {
-          out.push(it);
-          if (r() < 0.55) {
-            let dx = it[0] - cx, dy = it[1] - cy;
-            const d = Math.hypot(dx, dy) || 1;
-            dx /= d; dy /= d;
-            const k = 10 + r() * 36;
-            const c = it.slice();
-            c[0] = it[0] + dx * k + (r() - 0.5) * 40;
-            c[1] = Math.min(GROUND_Y - 150, it[1] + dy * k * 0.8 + (r() - 0.5) * 40);
-            c[4] = it[4] + (r() - 0.5) * 1.8;
-            c[12] = 1;
-            out.push(c);
-          }
-        }
-        // Poisson-ish fill of gaps inside the foliage hull.
-        const placed = out.map((i) => [i[0], i[1]]);
-        const minX = Math.min(...pts.map((p) => p[0])), maxX = Math.max(...pts.map((p) => p[0]));
-        const minY = Math.min(...pts.map((p) => p[1])), maxY = Math.max(...pts.map((p) => p[1]));
-        const MIN = 24;
-        let added = 0;
-        for (let tries = 0; tries < 26000 && added < 2000; tries++) {
-          const x = minX + r() * (maxX - minX), y = minY + r() * (maxY - minY);
-          if (!inHull(hull, x, y)) continue;
-          let ok = true;
-          for (let j = 0; j < placed.length; j++) {
-            if (Math.hypot(placed[j][0] - x, placed[j][1] - y) < MIN) { ok = false; break; }
-          }
-          if (!ok) continue;
-          let nearest = 0, nd = 1e9;
-          for (let j = 0; j < items.length; j++) {
-            const d = Math.hypot(items[j][0] - x, items[j][1] - y);
-            if (d < nd) { nd = d; nearest = j; }
-          }
-          const c = items[nearest].slice();
-          c[0] = x; c[1] = y;
-          c[4] = c[4] + (r() - 0.5) * 2.2;
-          c[2] *= 0.85 + r() * 0.3; c[3] *= 0.85 + r() * 0.3;
-          c[12] = 1;
-          out.push(c);
-          placed.push([x, y]);
-          added++;
-        }
-        return out;
-      }
-      // Pre-scaled, tinted leaf sprites (fast to draw, vermillion like the video).
-      function makeSprites(img) {
-        const dim = 192, k = dim / Math.max(img.naturalWidth, img.naturalHeight);
-        const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
-        const tint = (mul, over) => {
-          const c = document.createElement("canvas");
-          c.width = w; c.height = h;
-          const g = c.getContext("2d");
-          g.drawImage(img, 0, 0, w, h);
-          g.globalCompositeOperation = "multiply";
-          g.fillStyle = mul;
-          g.fillRect(0, 0, w, h);
-          g.globalCompositeOperation = "destination-in";
-          g.drawImage(img, 0, 0, w, h);
-          g.globalCompositeOperation = "source-atop";
-          g.fillStyle = over;
-          g.fillRect(0, 0, w, h);
-          return c;
-        };
-        return [
-          tint("rgb(215,130,115)", "rgba(215,52,16,0.26)"),
-          tint("rgb(255,215,195)", "rgba(244,72,22,0.36)"),
-          tint("rgb(255,240,215)", "rgba(255,108,30,0.42)"),
-        ];
-      }
-      function darkenTree(img) {
-        const c = document.createElement("canvas");
-        c.width = W; c.height = H;
-        const g = c.getContext("2d");
-        g.translate(TRUNK_X, ANCHOR_Y); g.scale(ZOOM, ZOOM); g.translate(-TRUNK_X, -ANCHOR_Y);
-        g.drawImage(img, 0, 0, W, H);
-        g.setTransform(1, 0, 0, 1, 0, 0);
-        g.globalCompositeOperation = "source-atop";
-        g.fillStyle = "rgba(5,8,11,0.9)";
-        g.fillRect(0, 0, W, H);
-        return c;
-      }
-      // Storm sky, leaf-litter ground, bench / reader / bicycle silhouettes.
-      function buildScene(W, H, trunk) {
-        const c = document.createElement("canvas");
-        c.width = W; c.height = H;
-        const g = c.getContext("2d");
-        const G = GROUND_Y, r = rng(77);
-        // --- sky: stretched fractal noise, upscaled smoothly
-        const lw = 134, lh = 205;
-        const n = document.createElement("canvas");
-        n.width = lw; n.height = lh;
-        const nc = n.getContext("2d");
-        const id = nc.createImageData(lw, lh);
-        const hash = (ix, iy) => {
-          let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263)) | 0;
-          h = Math.imul(h ^ (h >>> 13), 1274126177);
-          return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-        };
-        const vn = (x, y) => {
-          const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
-          const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-          const a = hash(ix, iy), b = hash(ix + 1, iy), c2 = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
-          return a + (b - a) * sx + (c2 - a) * sy + (a - b - c2 + d) * sx * sy;
-        };
-        const fbm = (x, y) => {
-          let s = 0, a = 0.5, f = 1;
-          for (let o = 0; o < 5; o++) { s += a * vn(x * f + o * 17.3, y * f + o * 9.1); f *= 2; a *= 0.5; }
-          return s;
-        };
-        const gy = (lh * G) / H;
-        for (let y = 0; y < lh; y++)
-          for (let x = 0; x < lw; x++) {
-            const t = Math.min(1, y / gy);
-            const cl = Math.max(0, fbm(x / 24, y / 6.0) - 0.4) * 2.3;
-            const k = 0.8 * cl * (0.35 + 0.65 * Math.sin(Math.min(1, t * 1.15) * 1.4));
-            const o = (y * lw + x) * 4;
-            id.data[o]     = 3 + 13 * t + 22 * k;
-            id.data[o + 1] = 14 + 32 * t + 46 * k;
-            id.data[o + 2] = 24 + 38 * t + 56 * k;
-            id.data[o + 3] = 255;
-          }
-        nc.putImageData(id, 0, 0);
-        g.imageSmoothingEnabled = true;
-        g.imageSmoothingQuality = "high";
-        g.drawImage(n, 0, 0, W, H);
-        // --- ground
-        const gg = g.createLinearGradient(0, G, 0, H);
-        gg.addColorStop(0, "#35261a");
-        gg.addColorStop(0.12, "#241a12");
-        gg.addColorStop(1, "#120d09");
-        g.fillStyle = gg;
-        g.fillRect(0, G, W, H - G);
-        // cast shadow of the crown
-        const sh = g.createRadialGradient(TRUNK_X, G + 20, 10, TRUNK_X, G + 20, 560);
-        sh.addColorStop(0, "rgba(0,0,0,0.55)");
-        sh.addColorStop(1, "rgba(0,0,0,0)");
-        g.save();
-        g.translate(0, G + 20); g.scale(1, 0.14); g.translate(0, -(G + 20));
-        g.fillStyle = sh;
-        g.fillRect(0, G - 600, W, 1200);
-        g.restore();
-        // leaf litter: dense & small at the horizon, larger toward the viewer
-        const pal = ["#e2501a", "#c9360f", "#f07a22", "#a82a0c", "#ff6a1e"];
-        const leaf = (x, y, sz, a, col) => {
-          g.globalAlpha = a; g.fillStyle = col;
-          g.beginPath();
-          g.ellipse(x, y, sz, sz * 0.38, (r() - 0.5) * 1.2, 0, Math.PI * 2);
-          g.fill();
-        };
-        for (let i = 0; i < 2800; i++) {
-          const t = Math.pow(r(), 6);
-          const y = G - 3 + t * (H - G);
-          const sz = 2.0 + t * 8;
-          const a = (0.95 - t * 0.9) * (0.55 + r() * 0.45);
-          leaf(r() * W, y, sz * (0.7 + r() * 0.6), a, pal[(r() * pal.length) | 0]);
-        }
-        for (let i = 0; i < 700; i++) { // pile around the trunk
-          const gx = TRUNK_X + (r() + r() + r() - 1.5) * 260;
-          leaf(gx, G + r() * 46, 3 + r() * 5, 0.9, pal[(r() * pal.length) | 0]);
-        }
-        g.globalAlpha = 1;
-        const hz = g.createLinearGradient(0, G - 8, 0, G + 22);
-        hz.addColorStop(0, "rgba(230,84,22,0)");
-        hz.addColorStop(0.35, "rgba(230,84,22,0.85)");
-        hz.addColorStop(1, "rgba(230,84,22,0)");
-        g.fillStyle = hz;
-        g.fillRect(0, G - 8, W, 30);
-        if (trunk) g.drawImage(trunk, 0, 0, W, H); // solid dark trunk + twigs
-        // --- silhouettes
-        const ink = "#03070b", gy0 = G + 16;
-        g.fillStyle = ink; g.strokeStyle = ink; g.lineCap = "round"; g.lineJoin = "round";
-        // bicycle
-        {
-          const cx = 800, R = 38, wy = gy0 - R;
-          g.lineWidth = 4.5;
-          for (const wx of [cx - 48, cx + 48]) {
-            g.beginPath(); g.arc(wx, wy, R, 0, Math.PI * 2); g.stroke();
-            g.lineWidth = 1.2;
-            for (let k = 0; k < 8; k++) {
-              const an = (k / 8) * Math.PI;
-              g.beginPath();
-              g.moveTo(wx - Math.cos(an) * R, wy - Math.sin(an) * R);
-              g.lineTo(wx + Math.cos(an) * R, wy + Math.sin(an) * R);
-              g.stroke();
-            }
-            g.lineWidth = 4.5;
-          }
-          const rear = [cx - 48, wy], bb = [cx - 2, wy + 2], seat = [cx - 22, wy - 44], head = [cx + 34, wy - 46], front = [cx + 48, wy];
-          g.lineWidth = 4.5;
-          g.beginPath();
-          g.moveTo(...rear); g.lineTo(...bb); g.lineTo(...head); g.lineTo(...seat); g.lineTo(...rear);
-          g.moveTo(...bb); g.lineTo(...seat);
-          g.moveTo(...head); g.lineTo(...front);
-          g.moveTo(...head); g.lineTo(cx + 30, wy - 62); g.lineTo(cx + 46, wy - 66);
-          g.stroke();
-          g.lineWidth = 7;
-          g.beginPath(); g.moveTo(cx - 36, wy - 50); g.lineTo(cx - 12, wy - 50); g.stroke();
-        }
-        // bench
-        {
-          const x0 = 950, w = 210, y = gy0;
-          g.fillRect(x0, y - 66, w, 9);                       // seat
-          for (let i = 0; i < 3; i++) g.fillRect(x0 + 2, y - 128 + i * 17, w - 4, 9); // back slats
-          g.fillRect(x0 + 6, y - 132, 8, 76);                 // back posts
-          g.fillRect(x0 + w - 14, y - 132, 8, 76);
-          g.fillRect(x0 + 8, y - 60, 7, 60);                  // legs
-          g.fillRect(x0 + w - 15, y - 60, 7, 60);
-          g.fillRect(x0 - 4, y - 90, 14, 6);                  // arm rests
-          g.fillRect(x0 + w - 10, y - 90, 14, 6);
-          // seated figure
-          const px = x0 + 104;
-          g.beginPath();
-          g.moveTo(px - 24, y - 68);
-          g.lineTo(px - 22, y - 142);
-          g.quadraticCurveTo(px, y - 162, px + 22, y - 142);
-          g.lineTo(px + 24, y - 68);
-          g.closePath(); g.fill();
-          g.beginPath(); g.arc(px + 2, y - 182, 17, 0, Math.PI * 2); g.fill();
-          g.fillRect(px - 24, y - 70, 18, 70);
-          g.fillRect(px + 6, y - 70, 18, 70);
-        }
-        // far-edge vignette
-        const vg = g.createRadialGradient(W / 2, H * 0.45, H * 0.3, W / 2, H * 0.45, H * 0.8);
-        vg.addColorStop(0, "rgba(0,0,0,0)");
-        vg.addColorStop(1, "rgba(0,0,0,0.42)");
-        g.fillStyle = vg;
-        g.fillRect(0, 0, W, H);
-        return c;
-      }
-      // Loose leaves carried off by the gusts.
-      function spawnDrift() {
-        if (!selected.length) return;
-        let a = selected[(Math.random() * selected.length) | 0];
-        for (let k = 0; k < 4 && a[0] < TRUNK_X + 80; k++) a = selected[(Math.random() * selected.length) | 0];
-        drift.push({
-          x: a[0], y: a[1], vx: 0.6 + Math.random() * 1.2, vy: Math.random() * 0.4,
-          rot: Math.random() * 6.28, spin: (Math.random() - 0.5) * 0.12,
-          ph: Math.random() * 6.28, fs: 0.05 + Math.random() * 0.06,
-          s: 22 + Math.random() * 16, v: (Math.random() * 3) | 0,
-          life: 1, land: 0, tgt: GROUND_Y + 10 + Math.random() * 80,
-        });
-      }
-      function stepDrift() {
-        const g = (gustNow = gustAt(simTime));
-        if (Math.random() < 0.012 + 0.16 * g * g && drift.length < 70) spawnDrift();
-        for (let i = drift.length - 1; i >= 0; i--) {
-          const p = drift[i];
-          if (p.land) {
-            p.life -= 0.006; p.x += p.vx * 0.2; p.vx *= 0.95;
-            if (p.life <= 0) drift.splice(i, 1);
-            continue;
-          }
-          const wx = 1.4 + 5.0 * g + Math.sin(simTime * 0.002 + p.ph) * 0.8;
-          p.vx += (wx - p.vx) * 0.03;
-          p.vy += (0.55 - p.vy) * 0.04;
-          p.ph += p.fs;
-          p.x += p.vx;
-          p.y += p.vy + Math.sin(p.ph * 1.7) * 0.7;
-          p.rot += p.spin * (0.4 + g);
-          if (p.y >= p.tgt) { p.land = 1; p.y = p.tgt; }
-          if (p.x > W + 60) drift.splice(i, 1);
-        }
-      }
-      function drawDrift() {
-        if (!sprites.length) return;
-        for (const p of drift) {
-          const sy = p.land ? 0.3 : 0.25 + 0.75 * Math.abs(Math.cos(p.ph * 1.3));
-          ctx.save();
-          ctx.globalAlpha = p.land ? Math.max(0, p.life) : 1;
-          ctx.translate(p.x, p.y);
-          ctx.rotate(p.rot);
-          ctx.scale(1, sy);
-          ctx.drawImage(sprites[p.v], -p.s / 2, -p.s / 2, p.s, p.s);
-          ctx.restore();
-        }
-        ctx.globalAlpha = 1;
-      }
-      function pushDrift(p, impulse) {
-        for (const q of drift) {
-          if (q.land) continue;
-          const vx = q.x - p.x, vy = q.y - p.y, d = Math.hypot(vx, vy);
-          if (d >= S.radius) continue;
-          const f = (1 - d / S.radius) ** 2 * S.force * impulse * 0.25;
-          q.vx += (vx / Math.max(1, d)) * f;
-          q.vy += (vy / Math.max(1, d)) * f;
-          q.spin += (Math.random() - 0.5) * 0.05;
-        }
-      }
-
-
       function image(url) {
         return new Promise((ok, fail) => {
           const i = new Image();
@@ -775,7 +410,6 @@
           angle: 0,
           angularV: 0,
           seed: i * 0.748 + Math.sin(i * 8.31) * 2.4,
-          v: variantFor(a, i),
           wiggle: 0.7 + (i % 11) * 0.047,
           mass: 0.83 + (i % 7) * 0.09,
           lim: 28 + (i % 9) * 3,
@@ -802,8 +436,8 @@
         leafCtx.clearRect(0, 0, W, H);
         shadowCtx.clearRect(0, 0, W, H);
         const src = images.leaf,
-          iw = src.width,
-          ih = src.height,
+          iw = src.naturalWidth,
+          ih = src.naturalHeight,
           t = S.tilt / 100;
         for (let i = 0; i < selected.length; i++) {
           const a = selected[i],
@@ -836,9 +470,8 @@
               0.18 *
               (1.0 + ((part?.seed || 0) % 0.7)) *
               Math.sin(idlePhase * 1.13 + 0.8);
-          const wvx = S.compare ? 0 : ambient(baseX, baseY, part?.seed || 0);
-          const x = baseX + dx + idleX + wvx,
-            y = baseY + dy + idleY + (S.compare ? 0 : windDY);
+          const x = baseX + dx + idleX,
+            y = baseY + dy + idleY;
           const cw = w * S.scale * S.bulk,
             ch = h * S.scale;
           const flatRight = [Math.cos(angle), Math.sin(angle)],
@@ -904,7 +537,7 @@
             d1 = (-ch * (uuY + skew * rrY)) / ih;
           const tx = x - cw * rrX * 0.5 + ch * uuX * 0.96,
             ty = y - cw * rrY * 0.5 + ch * uuY * 0.96;
-          if (S.shadow > 0 && shadowSprite && !a[12]) {
+          if (S.shadow > 0 && shadowSprite) {
             shadowCtx.save();
             shadowCtx.transform(
               a1,
@@ -939,7 +572,7 @@
           }
           leafCtx.save();
           leafCtx.transform(a1, b1, c1, d1, tx, ty);
-          leafCtx.drawImage(sprites[(part && part.v) || 0], 0, 0);
+          leafCtx.drawImage(src, 0, 0);
           leafCtx.restore();
         }
         // Clipamos sombra acumulada al alpha de las hojas, no al fondo ni al tronco.
@@ -961,7 +594,6 @@
           ctx.drawImage(images.tree, 0, 0, W, H);
           ctx.globalAlpha = 1;
         }
-        drawDrift();
         if (S.anchors) {
           ctx.fillStyle = "#e54324";
           for (const a of selected) {
@@ -1196,7 +828,6 @@
         // Continuous stroke acts like a localized gust, without moving leaves before touch.
         const impulse =
           Math.min(2.0, 0.4 + move / 26) * (pointer.down ? 1.3 : 1);
-        pushDrift(p, impulse);
         for (let i = 0; i < selected.length; i++) {
           const a = selected[i],
             q = particles[i];
@@ -1242,7 +873,6 @@
         if (!pointer.down) release();
       });
       function step() {
-        stepDrift();
         for (const p of particles) {
           // Amortiguación crítica: para un resorte con stiffness k, el damping
           // se limita para evitar atravesar el punto de reposo (rebote).
@@ -1293,18 +923,12 @@
             accum -= STEP;
           }
         }
-        gustNow = gustAt(simTime);
         if (ready && !S.reference) draw();
         fpsFrames++;
         if (time - fpsLast > 800) {
           fps = Math.round((fpsFrames * 1000) / (time - fpsLast));
           fpsFrames = 0;
           fpsLast = time;
-          if (ready && fps && fps < 30 && S.count > 1300 && time - lastAdapt > 2500) {
-            lastAdapt = time;
-            S.count = Math.max(1300, Math.floor(S.count * 0.8));
-            choose();
-          }
           if (ready)
             document.getElementById("status").textContent =
               `${selected.length} hojas · ${fps} FPS aprox. · Arrastrá el dedo para generar viento`;
@@ -1320,24 +944,18 @@
             if (!r.ok) throw Error("tree_leaves_v3.json: " + r.status);
             return r.json();
           });
-          const [layout, tree, ref, leaf] = await Promise.all([
+          const bgP = image("autumn.png");
+          const [layout, tree, ref, leaf, bg] = await Promise.all([
             layoutP,
             image("tree_front_v11.png"),
             image("tree_with_leaves_ref.png"),
             image("mapleLeaf.png?v=20261102b"),
+            bgP,
           ]);
+          data = layout.items;
           W = layout.width;
           H = layout.height;
-          data = densify(zoomItems(layout.items, ZOOM));
-          S.count = data.length;
-          sprites = makeSprites(leaf);
-          const dark = darkenTree(tree);
-          images = {
-            tree: dark,
-            ref,
-            leaf: sprites[1],
-            bg: buildScene(W, H, dark),
-          };
+          images = { tree, ref, leaf, bg };
           depthMin = Math.min(...data.map((d) => d[5]));
           depthMax = Math.max(...data.map((d) => d[5]));
           bakeShadow();

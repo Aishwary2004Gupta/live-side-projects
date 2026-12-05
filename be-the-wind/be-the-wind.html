@@ -32,6 +32,29 @@
         overflow: hidden;
         background: #495841;
       }
+      #season-picker {
+        position: fixed;
+        top: max(14px, env(safe-area-inset-top));
+        left: max(14px, env(safe-area-inset-left));
+        z-index: 5;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        border: 1px solid rgba(255, 255, 255, 0.4);
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.88);
+        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.16);
+        color: #222;
+        backdrop-filter: blur(8px);
+      }
+      #season-picker label {
+        margin: 0;
+        font-weight: 600;
+      }
+      #season-picker select {
+        min-width: 120px;
+      }
       canvas {
         display: block;
         touch-action: none;
@@ -97,6 +120,14 @@
   </head>
   <body>
     <div id="stage"><canvas id="view"></canvas></div>
+    <div id="season-picker">
+      <label for="season">Tree season</label>
+      <select id="season" aria-label="Choose a tree season" disabled>
+        <option value="summer" selected>Summer</option>
+        <option value="autumn">Autumn</option>
+        <option value="winter">Winter</option>
+      </select>
+    </div>
     <div id="signature" aria-label="Aish2004Gupta, 2026">
       Aish2004Gupta <span>© 2026</span>
     </div>
@@ -286,6 +317,7 @@
       const stage = document.getElementById("stage");
       let data = [],
         images = {},
+        seasonImages = {},
         ready = false,
         W = 1340,
         H = 2048,
@@ -295,6 +327,11 @@
         shadowSprite = null,
         depthMin = 0,
         depthMax = 1;
+      const SEASON_ASSETS = {
+        summer: { bg: "green.webp", leaf: "leaf_green.webp" },
+        autumn: { bg: "autumn.png", leaf: "mapleLeaf.png" },
+        winter: { bg: "SnowyTree.png", leaf: "SnowLeaf.png" },
+      };
       const S = {
         windRot: 3.0,
         rotReturn: 0.05,
@@ -377,6 +414,17 @@
         oc.filter = "none";
         shadowSprite = out;
       }
+      function setSeason(season) {
+        const assets = seasonImages[season];
+        if (!assets) return;
+        images.bg = assets.bg;
+        images.leaf = assets.leaf;
+        bakeShadow();
+        draw();
+      }
+      document.getElementById("season").onchange = (e) => {
+        setSeason(e.target.value);
+      };
       function resize() {
         ratio = Math.min(stage.clientWidth / W, stage.clientHeight / H);
         const dw = W * ratio,
@@ -944,24 +992,33 @@
             if (!r.ok) throw Error("tree_leaves_v3.json: " + r.status);
             return r.json();
           });
-          const bgP = image("SnowyTree.png");
-          const [layout, tree, ref, leaf, bg] = await Promise.all([
+          const seasonImagesP = Promise.all(
+            Object.entries(SEASON_ASSETS).map(async ([season, assets]) => [
+              season,
+              {
+                bg: await image(assets.bg),
+                leaf: await image(assets.leaf),
+              },
+            ]),
+          );
+          const [layout, tree, ref, loadedSeasons] = await Promise.all([
             layoutP,
             image("tree_front_v11.png"),
             image("tree_with_leaves_ref.png"),
-            image("SnowLeaf.png"),
-            bgP,
+            seasonImagesP,
           ]);
           data = layout.items;
           W = layout.width;
           H = layout.height;
-          images = { tree, ref, leaf, bg };
+          images = { tree, ref };
+          seasonImages = Object.fromEntries(loadedSeasons);
+          setSeason(document.getElementById("season").value);
           depthMin = Math.min(...data.map((d) => d[5]));
           depthMax = Math.max(...data.map((d) => d[5]));
-          bakeShadow();
           ready = true;
           choose();
           resize();
+          document.getElementById("season").disabled = false;
           document.getElementById("status").textContent =
             data.length +
             " hojas cargadas · V14: compresión por giro ajustable (0% conserva todo el ancho, 100% reproduce V13); se mantiene la distancia de separación.";

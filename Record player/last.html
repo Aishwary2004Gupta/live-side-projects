@@ -149,6 +149,7 @@ body.rp-ready #rp-loading { opacity:0; pointer-events:none; }
 </div>
 <div class="ui" id="info"><h2>Click any part</h2><p>Drag to orbit, scroll to zoom, right-drag to pan. ↑ ↓ climb and descend once the rotor is at speed.</p></div>
 <div class="ui" id="hint">L lights · E engines · ↑↓ climb · C cabin lights · D doors · I iso · T theme</div>
+<a class="ui" id="credit" href="https://iso-glow.vercel.app" target="_blank" rel="noopener">Made with ISO-GLOW ↗</a>
 <div class="ui" id="read"></div>
 
 <script type="module">
@@ -2055,12 +2056,54 @@ body.rp-focus #rp-now { display:block; }
         sc.onerror = () => done(null); sc.src = 'https://api.deezer.com/search?q=' + encodeURIComponent(t.artist + ' ' + t.title) + '&limit=10&output=jsonp&callback=' + cb; document.head.appendChild(sc); setTimeout(() => { if (!sc.isConnected) return; done(null); }, 9000); });
     }
     // Where in the song does the 30-second preview start? Listen to the preview itself: find the offset at which the vocal entries in the audio line up with the lyric line starts.
+    // ── listening to the vocals: match what the speech model heard to the timed lyric lines ──
+    const SCRIPT = { 'क': 'k', 'ख': 'k', 'ग': 'g', 'घ': 'g', 'ङ': 'n', 'च': 'c', 'छ': 'c', 'ज': 'j', 'झ': 'j', 'ञ': 'n', 'ट': 't', 'ठ': 't', 'ड': 'd', 'ढ': 'd', 'ण': 'n', 'त': 't', 'थ': 't', 'द': 'd', 'ध': 'd', 'न': 'n', 'प': 'p', 'फ': 'f', 'ब': 'b', 'भ': 'b', 'म': 'm', 'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 's', 'ष': 's', 'स': 's', 'ह': 'h', 'ं': 'n', 'ँ': 'n', 'ः': 'h',
+      'ਕ': 'k', 'ਖ': 'k', 'ਗ': 'g', 'ਘ': 'g', 'ਚ': 'c', 'ਛ': 'c', 'ਜ': 'j', 'ਝ': 'j', 'ਟ': 't', 'ਠ': 't', 'ਡ': 'd', 'ਢ': 'd', 'ਣ': 'n', 'ਤ': 't', 'ਥ': 't', 'ਦ': 'd', 'ਧ': 'd', 'ਨ': 'n', 'ਪ': 'p', 'ਫ': 'f', 'ਬ': 'b', 'ਭ': 'b', 'ਮ': 'm', 'ਯ': 'y', 'ਰ': 'r', 'ਲ': 'l', 'ਵ': 'v', 'ਸ': 's', 'ਹ': 'h', 'ੜ': 'r', 'ਂ': 'n' };
+    function skel(text) {                                                            // the consonants of a line: the same for "kabhi", "कभी" and a slightly misheard "kabi"
+      let o = ''; for (const ch of String(text || '').toLowerCase().normalize('NFD')) { if (SCRIPT[ch] !== undefined) o += SCRIPT[ch]; else if (ch >= 'a' && ch <= 'z') o += ch; }
+      o = o.replace(/[aeiouyh]/g, '').replace(/[cqg]/g, 'k').replace(/[bf]/g, 'p').replace(/d/g, 't').replace(/z/g, 'j').replace(/w/g, 'v').replace(/x/g, 'ks');
+      return o.replace(/(.)\1+/g, '$1');
+    }
+    function dice(a, b) {                                                            // 0..1: how much of two strings' letter pairs they share
+      if (a.length < 2 || b.length < 2) return 0; const m = new Map(); for (let i = 0; i < a.length - 1; i++) { const g = a.substr(i, 2); m.set(g, (m.get(g) || 0) + 1); }
+      let hit = 0; for (let i = 0; i < b.length - 1; i++) { const g = b.substr(i, 2), c = m.get(g); if (c > 0) { hit++; m.set(g, c - 1); } } return 2 * hit / (a.length + b.length - 2);
+    }
+    function scriptLang(lines) {                                                     // which language to tell the speech model, from the lyrics' own script
+      let dev = 0, gur = 0, all = 0; lines.slice(0, 60).forEach(l => { for (const ch of l.text) { const c = ch.codePointAt(0); if (c >= 0x900 && c <= 0x97f) dev++; else if (c >= 0xa00 && c <= 0xa7f) gur++; if (/\p{L}/u.test(ch)) all++; } });
+      return all && dev / all > 0.3 ? 'hindi' : all && gur / all > 0.3 ? 'punjabi' : undefined;
+    }
+    function asrOffset(chunks, lines, score, maxOff) {                               // chunks: [{text, timestamp:[start,end]}] heard in the clip; lines: [{t,text}] timed lyrics → where the clip starts in the song
+      const L = lines.map(l => skel(l.text)), cand = [];
+      chunks.forEach((c, ci) => {
+        const sk = skel(c.text), st = c.timestamp && c.timestamp[0]; if (sk.length < 5 || st == null || !isFinite(st)) return;
+        const hits = []; for (let j = 0; j < lines.length; j++) { let cat = ''; for (let k = 0; k < 3 && j + k < lines.length; k++) { cat += L[j + k]; if (cat.length < 5) continue; const d = dice(sk, cat); if (d >= 0.5) hits.push({ j, d }); } }
+        if (!hits.length) return; let top = 0; hits.forEach(h => { if (h.d > top) top = h.d; });
+        const best = new Map(); hits.forEach(h => { if (h.d >= top - 0.06 && (!best.has(h.j) || best.get(h.j) < h.d)) best.set(h.j, h.d); });
+        const n = best.size, lenF = Math.min(1, sk.length / 14); best.forEach((d, j) => cand.push({ off: lines[j].t - st, w: Math.max(0.05, d - 0.35) * lenF / n, ci, d, len: sk.length }));     // repeated lines (a chorus) share their vote
+      });
+      if (!cand.length) return null;
+      const used = new Set(), clusters = [];
+      for (let round = 0; round < 3; round++) {
+        let bc = null;
+        for (const c0 of cand) { if (used.has(c0)) continue; const per = new Map(); cand.forEach(c => { if (!used.has(c) && Math.abs(c.off - c0.off) <= 1.4 && (!per.has(c.ci) || per.get(c.ci).w < c.w)) per.set(c.ci, c); });
+          const arr = [...per.values()], sup = arr.reduce((a, c) => a + c.w, 0); if (!bc || sup > bc.sup) bc = { sup, arr }; }
+        if (!bc) break; const ws = bc.arr.reduce((a, c) => a + c.w, 0), center = bc.arr.reduce((a, c) => a + c.off * c.w, 0) / ws;
+        clusters.push({ sup: bc.sup, center, n: bc.arr.length, strong: bc.arr.some(c => c.d >= 0.75 && c.len >= 14) }); cand.forEach(c => { if (Math.abs(c.off - center) <= 3) used.add(c); });
+      }
+      const refine = c => { let bo = c, bv = -1e9, v0 = score ? score(c) : -9; if (score) for (let o = Math.max(0, c - 1.5); o <= c + 1.5; o += 0.05) { const v = score(o); if (v > bv) { bv = v; bo = o; } } return { off: bo, v: bv, v0 }; };
+      let pick = clusters[0], ambiguous = false;
+      if (clusters.length > 1 && clusters[1].sup >= clusters[0].sup * 0.7) {         // two places fit the words about equally (a repeated chorus): the sound decides
+        if (score) { let bv = -1e9; clusters.slice(0, 2).forEach(c => { const r = refine(c.center); if (r.v > bv) { bv = r.v; pick = c; } }); } else ambiguous = true; }
+      let off = pick.center; if (score) { const r = refine(off); if (r.v > -9 && r.v - r.v0 >= 0.3) off = r.off - 0.07; }
+      off = Math.max(0, Math.min(maxOff || 1e9, off));
+      return { off, sure: !ambiguous && (pick.n >= 2 || pick.strong), via: 'vocals' };
+    }
     async function autoSync(t, synced, songDur) {
       try {
         const ac = getCtx(); let buf = await readPreview(t, ac);
         if (!buf) {                                                                // last resort: another copy of the song that can be read (it is played instead, so what we measure is what you hear)
           const alt = await altPreview(t); if (!alt) return null; const ab = await (await fetch(alt)).arrayBuffer(); if (!(window.__rpUseAlt && window.__rpUseAlt(t, alt))) return null; buf = await new Promise((ok, no) => ac.decodeAudioData(ab, ok, no)); }
-        const sr = buf.sampleRate, stereo = buf.numberOfChannels > 1, OC = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext; let banded = false;
+        t._buf = buf; const sr = buf.sampleRate, stereo = buf.numberOfChannels > 1, OC = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext; let banded = false;
         const band = async arr => {                                                // keep only the range where voices live (250 Hz to 3.8 kHz)
           if (!OC) return null;
           try { const oc = new OC(1, arr.length, sr), mb = oc.createBuffer(1, arr.length, sr); mb.copyToChannel(arr, 0); const src = oc.createBufferSource(); src.buffer = mb;
@@ -2088,7 +2131,7 @@ body.rp-focus #rp-now { display:block; }
             const c = Math.round(u / 0.01); let m = 0; for (let k = -12; k <= 12; k++) { const v = nov[c + k] || 0; if (v > m) m = v; } on += (m - mean) / sd; cnt++;
             const sing = Math.min(nx - u, 6) - 0.5, a1 = avg(u + 0.2, u + Math.max(0.5, sing)), g1 = nx - u > 7 ? avg(u + 6.4, nx - 0.2) : null; if (a1 != null) { act += a1 - (g1 == null ? 0 : g1 * 0.5); ac++; } });
           return cnt >= 2 ? (on + 0.8 * act) / Math.sqrt(cnt) : -9; };                 // total evidence: a window that explains more of the clip wins
-        const scores = []; for (let off = 0; off <= maxOff; off += 0.1) scores.push(score(off));
+        t._score = score; t._maxOff = maxOff; const scores = []; for (let off = 0; off <= maxOff; off += 0.1) scores.push(score(off));
         let bi = 0; scores.forEach((v, i) => { if (v > scores[bi]) bi = i; }); const sorted = scores.slice().sort((p, q) => p - q), med = sorted[Math.floor(sorted.length / 2)];
         let cOff = null, cBest = -9; chorusBlocks(synced).forEach(b => { for (let off = Math.max(0, b.t - 10); off <= Math.min(maxOff, b.t + 3); off += 0.1) { const v = score(off) + 0.4 - 0.01 * Math.abs(b.t - (songDur || 0) * 0.42); if (v > cBest) { cBest = v; cOff = off; } } });
         if (scores[bi] <= -9) return null;                                          // no stretch of the song holds enough lines to compare: nothing to go on
@@ -2102,7 +2145,19 @@ body.rp-focus #rp-now { display:block; }
         return { off: Math.max(0, best - 0.07), sure };
       } catch (err) { return null; }
     }
-    const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (!t.syncP && !fullMode) t.syncP = t.lyricsP.then(res => res && res.synced && res.synced.length ? autoSync(t, res.synced, res.dur) : null); };      // (no audio analysis is needed when the whole song plays)
+    const asrKey = t => 'rp-asr:' + (t.title + '|' + t.artist).toLowerCase();
+    const readAsr = t => { try { const v = JSON.parse(localStorage.getItem(asrKey(t)) || 'null'); return v && typeof v.off === 'number' ? { off: v.off, sure: true, via: 'remembered' } : null; } catch (e) { return null; } };
+    const saveAsr = (t, a) => { if (a && a.sure) { try { localStorage.setItem(asrKey(t), JSON.stringify({ off: a.off })); } catch (e) {} } };
+    async function asrStage(t, synced) {                                             // listen to the clip with the speech model and match the words to the lyrics
+      if (!ASR.enabled() || !t._buf) return null;
+      if (!ASR.ready() && !ASR.told()) { ASR.tell(); toast('Syncing lyrics by listening: a small speech model (about 40 MB) downloads once and is then kept. Turn it off in the side panel.', 9000); }
+      const clip = await ASR.prepAudio(t._buf); const chunks = await ASR.run(clip, scriptLang(synced), p => { if (track === t && lyr.note && !lyr.user && !lyr.full && p && p.status === 'progress' && p.progress != null) setSyncLbl('downloading the speech model (one time) ' + Math.round(p.progress) + '%'); });
+      if (track === t && lyr.note && !lyr.user && !lyr.full) setSyncLbl('matching what is sung to the lyrics…');
+      return chunks && chunks.length ? asrOffset(chunks, synced, t._score || null, t._maxOff || 0) : null;
+    }
+    const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (!t.syncP && !fullMode) { const c = readAsr(t); if (c) { t.syncP = Promise.resolve(c); t.asrP = Promise.resolve(null); return; }
+      t.syncP = t.lyricsP.then(res => res && res.synced && res.synced.length ? autoSync(t, res.synced, res.dur) : null);
+      t.asrP = t.syncP.then(() => t.lyricsP).then(res => res && res.synced && res.synced.length ? asrStage(t, res.synced) : null).catch(() => null); } };      // (no analysis is needed when the whole song plays)
     window.__rpPrep = prep;
 
     let palRGB = [[143, 134, 255]];
@@ -2169,13 +2224,19 @@ body.rp-focus #rp-now { display:block; }
         setSyncLbl(lyr.note ? 'listening to the clip to find its place in the song…' : lyr.approx ? 'timing is approximate · click the line you hear' : '');
         afterSync(mine); });
     }
-    function afterSync(mine) {                                                       // when the audio analysis finishes, follow its answer
+    function afterSync(mine) {                                                       // follow the answers as they arrive: the audio analysis first, then (if it comes) what listening to the vocals says
       if (!mine.syncP) { lyr.finding = false; return; }
+      const hold = !!(mine.asrP && ASR.enabled() && ASR.ready()); let energyOk = false;       // when the speech model is already on this computer, wait a few seconds for it before showing the lyrics
       Promise.race([mine.syncP, new Promise(r => setTimeout(() => r(null), 30000))]).then(res => {
-        if (track !== mine || !lyr.note || lyr.full) return; lyr.finding = false;
+        if (track !== mine || !lyr.note || lyr.full) return; if (!hold) lyr.finding = false;
         if (lyr.user) return;                                                       // you already set it yourself
-        if (res && typeof res.off === 'number') { lyr.off = res.off; rewindow(true); showAdj(); setSyncLbl(res.sure ? 'in sync with the audio' : 'best match to the audio'); }
-        else setSyncLbl('estimated · the audio could not be read · click a line to correct it');
+        if (res && typeof res.off === 'number') { energyOk = true; lyr.off = res.off; rewindow(true); showAdj(); setSyncLbl(res.via === 'remembered' ? 'in sync · remembered from last time' : res.sure ? 'in sync with the audio' : 'best match to the audio'); }
+        else if (!mine.asrP || !ASR.enabled()) setSyncLbl('estimated · the audio could not be read · click a line to correct it');
+      });
+      if (mine.asrP) Promise.race([mine.asrP, new Promise(r => setTimeout(() => r(null), hold ? 25000 : 150000))]).then(a => {
+        if (track !== mine || !lyr.note || lyr.full) return; lyr.finding = false; if (lyr.user) return;
+        if (a && typeof a.off === 'number') { lyr.off = a.off; rewindow(true); showAdj(); setSyncLbl(a.sure ? 'in sync · matched by listening to the vocals' : 'best match · listening to the vocals'); saveAsr(mine, a); }
+        else if (!energyOk) setSyncLbl('estimated · the audio could not be read · click a line to correct it');
       });
     }
     function retrySync() { const t = track; if (!t || !lyr.note) return; t.syncP = null; lyr.syncState = 'pending'; lyr.finding = true; setSyncLbl('listening to the clip again…'); prep(t); afterSync(t); }
@@ -2406,6 +2467,43 @@ body.rp-focus #rp-now { display:block; }
     return { open };
   })();
 
+  // ── the speech model (Whisper tiny, run in the browser through transformers.js in a background worker) ──
+  const ASR = (() => {
+    let worker = null, seq = 0, dead = false; const waits = new Map(), ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) {} return null; };
+    function workerMain() {
+      let pipe = null;
+      self.onmessage = async e => {
+        const { id, audio, lang } = e.data;
+        try {
+          if (!pipe) { const tf = await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2'); tf.env.allowLocalModels = false;
+            pipe = await tf.pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny', { quantized: true, progress_callback: p => self.postMessage({ id, progress: p }) }); }
+          const opt = { return_timestamps: true, chunk_length_s: 30, task: 'transcribe' }; if (lang) opt.language = lang;
+          const out = await pipe(audio, opt); self.postMessage({ id, chunks: (out.chunks || []).map(c => ({ text: c.text, timestamp: c.timestamp })) });
+        } catch (err) { self.postMessage({ id, error: String((err && err.message) || err) }); }
+      };
+    }
+    function finish(id, v) { const w = waits.get(id); if (w) { waits.delete(id); w.res(v); } }
+    function spawn() {
+      if (worker || dead) return worker;
+      try { worker = new Worker(URL.createObjectURL(new Blob(['(' + workerMain.toString() + ')()'], { type: 'text/javascript' })), { type: 'module' });
+        worker.onmessage = e => { const m = e.data || {}; if (m.progress) { const w = waits.get(m.id); if (w && w.onProg) w.onProg(m.progress); } else if (m.chunks) { ls('rp-asr-ok', '1'); finish(m.id, m.chunks); } else if (m.error) finish(m.id, null); };
+        worker.onerror = () => { dead = true; [...waits.keys()].forEach(id => finish(id, null)); }; } catch (e) { dead = true; worker = null; }
+      return worker;
+    }
+    async function run(audio, lang, onProg) {                                         // → [{text, timestamp:[s,e]}] or null (if anything at all goes wrong: the audio analysis answer is used instead)
+      if (!ASR.enabled() || typeof Worker === 'undefined' || dead) return null; const w = spawn(); if (!w) return null;
+      return new Promise(res => { const id = ++seq; waits.set(id, { res, onProg }); try { w.postMessage({ id, audio, lang }, [audio.buffer]); } catch (e) { finish(id, null); } setTimeout(() => finish(id, null), 240000); });
+    }
+    async function prepAudio(buf) {                                                   // the clip as mono 16 kHz samples, what the speech model expects
+      const n = Math.ceil(buf.duration * 16000), OC = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+      if (OC) { try { const oc = new OC(1, n, 16000), src = oc.createBufferSource(); src.buffer = buf; src.connect(oc.destination); src.start(); return (await oc.startRendering()).getChannelData(0).slice(); } catch (e) {} }
+      const ch = buf.numberOfChannels, out = new Float32Array(n), ratio = buf.sampleRate / 16000, data = []; for (let c = 0; c < ch; c++) data.push(buf.getChannelData(c));
+      for (let i = 0; i < n; i++) { const p = i * ratio, i0 = Math.floor(p), f = p - i0; let v = 0; for (let c = 0; c < ch; c++) { const d = data[c], a = d[i0] || 0, b = d[i0 + 1] === undefined ? a : d[i0 + 1]; v += a + (b - a) * f; } out[i] = v / ch; }
+      return out;
+    }
+    return { enabled: () => ls('rp-asr') !== '0', ready: () => ls('rp-asr-ok') === '1', told: () => ls('rp-asr-told') === '1', tell: () => ls('rp-asr-told', '1'), toggle: () => { const on = ls('rp-asr') !== '0'; ls('rp-asr', on ? '0' : '1'); return !on; }, run, prepAudio };
+  })();
+
   // ── the song timeline: appears when the whole song plays, in both views ──
   const SEEK = (() => {
     const css = document.createElement('style');
@@ -2440,7 +2538,7 @@ body.rp-focus #rp-now { display:block; }
   return { group: g0, key, click, tick, readout,
     stop: () => { st.on = false; if (st.mode !== 'rest') st.mode = 'return'; render(); },
     demo: () => { if (!busy() && !st.on) startStop(); },
-    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Full song on / off', 'U', () => window.__rpFullToggle()], ['Full song setup', '', () => FULL.open(true)], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
+    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Sync by listening (speech model) on / off', '', () => { const on = ASR.toggle(); toast(on ? 'Sync by listening is ON. It downloads a small speech model once.' : 'Sync by listening is OFF. Lyrics use the audio analysis only.', 5000); }], ['Full song on / off', 'U', () => window.__rpFullToggle()], ['Full song setup', '', () => FULL.open(true)], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
     view: { target: W(110, 130, 22), dist: VIEW_DIST },
     info: '<h2>Record player</h2><p>Type any song or artist in the search bar and pick a result: the platter stops, the old record lifts off and flies away, the album sleeve pops out of the crate of records, the new record slides out of it and is lowered onto the spindle, then the platter spins up, the arm cues itself and the music plays. With no song chosen the blank record plays a built-in lo-fi loop. Songs play as real 30-second previews, and the arm tracks across the groove as it plays. Drag the record to spin or scratch it, drag the pitch slider or the volume knob, or drag the tonearm and drop it anywhere on the record to play from there. 33 / 45 change the speed. H hides every control and leaves just the player and the music. Needs an internet connection for search and audio.</p>',
     hint: '' };

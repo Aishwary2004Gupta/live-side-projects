@@ -298,7 +298,8 @@
 
           camera: {
             fov: 38,
-            distance: 6.2,
+            distance: 5.0,
+            targetY: -0.85,
             near: 0.5,
           },
 
@@ -331,10 +332,10 @@
             containmentStiffness: 0.82,
             bagElasticity: 0.36,
             // Visual styling
-            frontAlpha: 0.3,
-            backAlpha: 0.08,
+            frontAlpha: 0.2,
+            backAlpha: 0.05,
             lineWidth: 0.7,
-            tensionBoost: 0.16,
+            tensionBoost: 0.1,
             knotRadius: 1.05,
           },
 
@@ -484,7 +485,7 @@
         /**
          * Perspective projection from 3D world space (y-up, z toward camera) to screen pixels.
          */
-        function createProjector(width, height, fovDeg, cameraDistance) {
+        function createProjector(width, height, fovDeg, cameraDistance, targetY) {
           const halfH = height * 0.5;
           const halfW = width * 0.5;
           const focal = halfH / Math.tan((fovDeg * Math.PI) / 360);
@@ -497,7 +498,7 @@
               const scale = focal / dz;
               return {
                 sx: halfW + x * scale,
-                sy: halfH - y * scale,
+                sy: halfH - (y - targetY) * scale,
                 scale,
                 z,
               };
@@ -507,7 +508,7 @@
               const scale = focal / dz;
               return {
                 x: (sx - halfW) / scale,
-                y: (halfH - sy) / scale,
+                y: (halfH - sy) / scale + targetY,
                 z: targetZ,
               };
             },
@@ -877,7 +878,7 @@
             const u = bodyIndex / net.bodyRings; // 0 (neck) -> 1 (bottom knot)
             if (u >= 0.999) return 0.026;
             // Rounded teardrop profile hugging the marble cluster
-            return 0.68 + Math.sin(Math.pow(u, 0.74) * Math.PI) * 0.84;
+            return 0.5 + Math.sin(Math.pow(u, 0.74) * Math.PI) * 0.84;
           }
 
           function ringRestY(r) {
@@ -1422,7 +1423,7 @@
                 const bodyU = (v.r - net.handleRings) / net.bodyRings; // 0..1
                 const h = 1.08 - bodyU * 2.18;
                 // Pull gently inward so the mesh hugs the spheres tightly like an elastic net
-                const rad = v.restRad * 0.66;
+                const rad = v.restRad * 0.58;
                 targetX = bagCenter.x + ux * h + (rx * cosA + fx * sinA) * rad;
                 targetY = bagCenter.y + uy * h + (ry * cosA + fy * sinA) * rad;
                 targetZ = bagCenter.z + uz * h + (rz * cosA + fz * sinA) * rad;
@@ -1545,6 +1546,7 @@
             height,
             config.camera.fov,
             config.camera.distance,
+            config.camera.targetY,
           );
 
           // Reusable depth-sorted draw queue to avoid per-frame allocations
@@ -1563,6 +1565,7 @@
               height,
               config.camera.fov,
               config.camera.distance,
+              config.camera.targetY,
             );
           }
 

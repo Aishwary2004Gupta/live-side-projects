@@ -334,7 +334,6 @@ body {
               sphereOutline: 'rgba(235, 235, 240, 0.78)',
               patternPrimary: 'rgba(235, 235, 240, 0.88)',
               patternSecondary: 'rgba(210, 210, 220, 0.48)',
-              patternFill: 'rgba(215, 215, 222, 0.62)',
               netStroke: '175, 175, 184',
               netCasing: '#050507',
             },
@@ -345,7 +344,6 @@ body {
               sphereOutline: 'rgba(0, 0, 0, 0.82)',
               patternPrimary: 'rgba(0, 0, 0, 0.9)',
               patternSecondary: 'rgba(0, 0, 0, 0.45)',
-              patternFill: 'rgba(20, 20, 24, 0.42)',
               netStroke: '35, 35, 40',
               netCasing: '#e2e2e2',
             },
@@ -544,7 +542,7 @@ body {
         // ============================================================
         /**
          * Precomputed 3D unit-sphere patterns matching the monochrome glass marbles:
-         * - swirl: bold filled spiral peppermint bands
+         * - swirl: bold spiral peppermint bands
          * - catseye: sweeping S-curve ribbon lobes with dense parallel hatching
          * - diamonds: nested concentric 3D geodesic squares on cube faces
          * - stars: varied-size scattered galaxy specks
@@ -633,10 +631,9 @@ body {
               }
 
               /**
-               * Bold filled spiral bands converging into poles (peppermint marble).
+               * Bold spiral bands converging into poles (peppermint marble).
                */
               function buildSwirlPattern() {
-                const filledPatches = [];
                 const polylines = [];
                 const ribbons = 4;
                 const steps = 48;
@@ -655,12 +652,10 @@ body {
                     rightEdge.push(spherePt(lat, twist + halfWidth));
                   }
 
-                  const patch = [...leftEdge, ...rightEdge.slice().reverse()];
-                  filledPatches.push(patch);
                   polylines.push(leftEdge, rightEdge);
                 }
 
-                return { polylines, fineLines: [], filledPatches, dots: [] };
+                return { polylines, fineLines: [], dots: [] };
               }
 
               /**
@@ -1414,47 +1409,6 @@ body {
             projector = createProjector(width, height, config.camera.fov, config.camera.distance);
           }
 
-          function drawFilledPatches(patches, mat, cx, cy, sr, fillStyle) {
-            if (!patches || patches.length === 0) return;
-            ctx.fillStyle = fillStyle;
-
-            const m0 = mat[0], m1 = mat[1], m2 = mat[2];
-            const m3 = mat[3], m4 = mat[4], m5 = mat[5];
-            const m6 = mat[6], m7 = mat[7], m8 = mat[8];
-
-            for (let pIdx = 0; pIdx < patches.length; pIdx++) {
-              const pts = patches[pIdx];
-              let hasFront = false;
-              ctx.beginPath();
-
-              for (let i = 0; i < pts.length; i++) {
-                const p = pts[i];
-                const x = p[0], y = p[1], z = p[2];
-                let rx = m0 * x + m1 * y + m2 * z;
-                let ry = m3 * x + m4 * y + m5 * z;
-                const rz = m6 * x + m7 * y + m8 * z;
-
-                if (rz >= 0) {
-                  hasFront = true;
-                } else {
-                  const len2 = Math.hypot(rx, ry) || 1;
-                  rx = (rx / len2) * 1.02;
-                  ry = (ry / len2) * 1.02;
-                }
-
-                const px = cx + rx * sr;
-                const py = cy - ry * sr;
-                if (i === 0) ctx.moveTo(px, py);
-                else ctx.lineTo(px, py);
-              }
-
-              if (hasFront) {
-                ctx.closePath();
-                ctx.fill();
-              }
-            }
-          }
-
           function drawSpherePolylines(lines, mat, cx, cy, sr, strokeStyle, lineWidth) {
             if (!lines || lines.length === 0) return;
             ctx.strokeStyle = strokeStyle;
@@ -1583,16 +1537,6 @@ body {
             ctx.arc(cx, cy, Math.max(0.5, sr - 0.8), 0, Math.PI * 2);
             ctx.clip();
 
-            if (geom.filledPatches && geom.filledPatches.length > 0) {
-              drawFilledPatches(
-                geom.filledPatches,
-                mat,
-                cx,
-                cy,
-                sr,
-                finish ? 'rgba(255, 231, 183, 0.2)' : palette.patternFill,
-              );
-            }
             if (geom.fineLines && geom.fineLines.length > 0) {
               drawSpherePolylines(
                 geom.fineLines,

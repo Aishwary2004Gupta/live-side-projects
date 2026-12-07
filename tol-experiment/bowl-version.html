@@ -223,6 +223,7 @@ body {
           <button id="shake-btn" class="hud-btn" type="button" title="Shake pouch (Space)">SHAKE</button>
           <button id="reset-btn" class="hud-btn" type="button" title="Reset pouch (R)">RESET</button>
           <button id="theme-toggle" class="hud-btn" type="button" title="Toggle theme (T)">LIGHT</button>
+          <button id="ornament-toggle" class="hud-btn" type="button" title="Toggle Christmas ornaments (C)" aria-pressed="false">XMAS</button>
         </div>
 
         <button
@@ -331,11 +332,9 @@ body {
               fg: '#f0f0f1',
               sphereFill: '#030304',
               sphereOutline: 'rgba(235, 235, 240, 0.78)',
-              sphereInnerRim: 'rgba(220, 220, 228, 0.42)',
               patternPrimary: 'rgba(235, 235, 240, 0.88)',
               patternSecondary: 'rgba(210, 210, 220, 0.48)',
               patternFill: 'rgba(215, 215, 222, 0.62)',
-              specular: 'rgba(245, 245, 250, 0.94)',
               netStroke: '175, 175, 184',
               netCasing: '#050507',
             },
@@ -344,16 +343,21 @@ body {
               fg: '#000000',
               sphereFill: '#eaeaea',
               sphereOutline: 'rgba(0, 0, 0, 0.82)',
-              sphereInnerRim: 'rgba(0, 0, 0, 0.36)',
               patternPrimary: 'rgba(0, 0, 0, 0.9)',
               patternSecondary: 'rgba(0, 0, 0, 0.45)',
               patternFill: 'rgba(20, 20, 24, 0.42)',
-              specular: 'rgba(0, 0, 0, 0.9)',
               netStroke: '35, 35, 40',
               netCasing: '#e2e2e2',
             },
           },
         };
+
+        const CHRISTMAS_FINISHES = [
+          { fill: '#a91f32', pattern: '#ffe2a2' },
+          { fill: '#176b42', pattern: '#f7e5b3' },
+          { fill: '#c69a3c', pattern: '#fff0c8' },
+          { fill: '#294f91', pattern: '#ffe1a0' },
+        ];
 
         // ============================================================
         // MATH
@@ -1514,14 +1518,60 @@ body {
             }
           }
 
-          function drawMarble(sphere, proj, mat, palette) {
+          function drawOrnamentTopper(cx, cy, sr, mat) {
+            const upX = mat[1];
+            const upY = -mat[4];
+            const upLen = Math.hypot(upX, upY);
+            if (mat[7] < -0.15 || upLen < 0.1) return;
+
+            const ux = upX / upLen;
+            const uy = upY / upLen;
+            const angle = Math.atan2(uy, ux) + Math.PI / 2;
+            const capX = cx + ux * sr * 0.88;
+            const capY = cy + uy * sr * 0.88;
+
+            ctx.save();
+            ctx.translate(capX + ux * sr * 0.17, capY + uy * sr * 0.17);
+            ctx.rotate(angle);
+            ctx.strokeStyle = '#d6b45e';
+            ctx.lineWidth = Math.max(0.8, sr * 0.022);
+            ctx.beginPath();
+            ctx.ellipse(0, 0, sr * 0.065, sr * 0.11, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.save();
+            ctx.translate(capX, capY);
+            ctx.rotate(angle);
+            ctx.fillStyle = '#c9a64f';
+            ctx.strokeStyle = '#392d19';
+            ctx.lineWidth = Math.max(0.8, sr * 0.02);
+            ctx.beginPath();
+            ctx.rect(-sr * 0.15, -sr * 0.085, sr * 0.3, sr * 0.17);
+            ctx.fill();
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(255, 239, 190, 0.72)';
+            ctx.lineWidth = Math.max(0.65, sr * 0.012);
+            for (const x of [-0.07, 0, 0.07]) {
+              ctx.beginPath();
+              ctx.moveTo(x * sr, -sr * 0.06);
+              ctx.lineTo(x * sr, sr * 0.06);
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+
+          function drawMarble(sphere, proj, mat, palette, christmasMode) {
             const cx = proj.sx;
             const cy = proj.sy;
             const sr = sphere.radius * proj.scale;
             if (sr < 2) return;
 
+            const finish = christmasMode
+              ? CHRISTMAS_FINISHES[sphere.id % CHRISTMAS_FINISHES.length]
+              : null;
             // 1. Opaque sphere fill for clean depth occlusion
-            ctx.fillStyle = palette.sphereFill;
+            ctx.fillStyle = finish ? finish.fill : palette.sphereFill;
             ctx.beginPath();
             ctx.arc(cx, cy, sr, 0, Math.PI * 2);
             ctx.fill();
@@ -1534,51 +1584,62 @@ body {
             ctx.clip();
 
             if (geom.filledPatches && geom.filledPatches.length > 0) {
-              drawFilledPatches(geom.filledPatches, mat, cx, cy, sr, palette.patternFill);
+              drawFilledPatches(
+                geom.filledPatches,
+                mat,
+                cx,
+                cy,
+                sr,
+                finish ? 'rgba(255, 231, 183, 0.2)' : palette.patternFill,
+              );
             }
             if (geom.fineLines && geom.fineLines.length > 0) {
-              drawSpherePolylines(geom.fineLines, mat, cx, cy, sr, palette.patternSecondary, 0.78);
+              drawSpherePolylines(
+                geom.fineLines,
+                mat,
+                cx,
+                cy,
+                sr,
+                finish ? 'rgba(255, 239, 200, 0.62)' : palette.patternSecondary,
+                0.78,
+              );
             }
             if (geom.polylines && geom.polylines.length > 0) {
-              drawSpherePolylines(geom.polylines, mat, cx, cy, sr, palette.patternPrimary, 1.15);
+              drawSpherePolylines(
+                geom.polylines,
+                mat,
+                cx,
+                cy,
+                sr,
+                finish ? finish.pattern : palette.patternPrimary,
+                1.15,
+              );
             }
             if (geom.dots && geom.dots.length > 0) {
-              drawSphereDots(geom.dots, geom.dotRadius || 0.035, mat, cx, cy, sr, palette.patternPrimary);
+              drawSphereDots(
+                geom.dots,
+                geom.dotRadius || 0.035,
+                mat,
+                cx,
+                cy,
+                sr,
+                finish ? finish.pattern : palette.patternPrimary,
+              );
             }
 
             ctx.restore();
 
-            // 3. Double concentric glass rim (inner refraction ring + outer silhouette)
-            ctx.strokeStyle = palette.sphereInnerRim;
-            ctx.lineWidth = 0.85;
-            ctx.beginPath();
-            ctx.arc(cx, cy, sr * 0.925, 0, Math.PI * 2);
-            ctx.stroke();
-
+            // 3. Clean outer silhouette without the fixed glass glare/shadow accents
             ctx.strokeStyle = palette.sphereOutline;
             ctx.lineWidth = 1.2;
             ctx.beginPath();
             ctx.arc(cx, cy, sr, 0, Math.PI * 2);
             ctx.stroke();
 
-            // 4. Signature two-part glossy glass highlight (curved arc + round dot at ~10:30)
-            ctx.strokeStyle = palette.specular;
-            ctx.lineCap = 'round';
-            ctx.lineWidth = Math.max(2.2, sr * 0.072);
-            ctx.beginPath();
-            ctx.arc(cx, cy, sr * 0.77, -2.42, -2.14);
-            ctx.stroke();
-
-            const hx = cx - sr * 0.34;
-            const hy = cy - sr * 0.52;
-            const hr = Math.max(2.0, sr * 0.078);
-            ctx.fillStyle = palette.specular;
-            ctx.beginPath();
-            ctx.arc(hx, hy, hr, 0, Math.PI * 2);
-            ctx.fill();
+            if (finish) drawOrnamentTopper(cx, cy, sr, mat);
           }
 
-          function render(sim, themeName = 'dark') {
+          function render(sim, themeName = 'dark', christmasMode = false) {
             const palette = config.themes[themeName] || config.themes.dark;
 
             ctx.save();
@@ -1713,7 +1774,7 @@ body {
                 ctx.stroke();
               } else {
                 void sphereViewMat;
-                drawMarble(item.sphere, item.proj, item.mat, palette);
+                drawMarble(item.sphere, item.proj, item.mat, palette, christmasMode);
               }
             }
 
@@ -2215,6 +2276,7 @@ body {
         const cursorOverlay = document.getElementById('cursor-overlay');
         const soundBtn = document.getElementById('sound-toggle');
         const themeBtn = document.getElementById('theme-toggle');
+        const ornamentBtn = document.getElementById('ornament-toggle');
         const shakeBtn = document.getElementById('shake-btn');
         const resetBtn = document.getElementById('reset-btn');
         const brandEl = document.getElementById('hud-brand');
@@ -2234,6 +2296,7 @@ body {
         const cursorControl = initCursorOverlay(cursorOverlay);
 
         let currentTheme = 'dark';
+        let christmasMode = false;
         let hudVisible = true;
         let cursorVisible = true;
         let isDragging = false;
@@ -2246,6 +2309,7 @@ body {
           if (savedTheme === 'light' || savedTheme === 'dark') {
             currentTheme = savedTheme;
           }
+          christmasMode = localStorage.getItem('tolis-christmas') === '1';
         } catch {
           // ignore storage errors
         }
@@ -2268,7 +2332,21 @@ body {
           }
         }
 
+        function applyChristmasMode(enabled) {
+          christmasMode = Boolean(enabled);
+          if (ornamentBtn) {
+            ornamentBtn.textContent = christmasMode ? 'CLASSIC' : 'XMAS';
+            ornamentBtn.setAttribute('aria-pressed', String(christmasMode));
+          }
+          try {
+            localStorage.setItem('tolis-christmas', christmasMode ? '1' : '0');
+          } catch {
+            // ignore storage errors
+          }
+        }
+
         applyTheme(currentTheme);
+        applyChristmasMode(christmasMode);
 
         function handleResize() {
           renderer.resize(window.innerWidth, window.innerHeight);
@@ -2335,6 +2413,15 @@ body {
           });
         }
 
+        if (ornamentBtn) {
+          ornamentBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            audio.unlock();
+            audio.playClick();
+            applyChristmasMode(!christmasMode);
+          });
+        }
+
         if (shakeBtn) {
           shakeBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -2373,6 +2460,8 @@ body {
             soundControl.syncState();
           } else if (e.key === 't' || e.key === 'T') {
             applyTheme(currentTheme === 'dark' ? 'light' : 'dark');
+          } else if (e.key === 'c' || e.key === 'C') {
+            applyChristmasMode(!christmasMode);
           }
         });
 
@@ -2385,7 +2474,7 @@ body {
           sim.step(dt, (speed, avgRadius) => {
             audio.playMarbleClack(speed, avgRadius);
           });
-          renderer.render(sim, currentTheme);
+          renderer.render(sim, currentTheme, christmasMode);
 
           requestAnimationFrame(frame);
         }

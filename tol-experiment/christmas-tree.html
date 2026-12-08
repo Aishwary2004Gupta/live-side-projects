@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#080809" />
+    <title>TOL.IS — TREE</title>
+    <meta name="description" content="A little tree of everyday wonder. Pick up a glass ornament and make it yours." />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #080809;
+        --ink: #e8e5dd;
+        --muted: #77766f;
+        --line: rgba(232, 229, 221, 0.17);
+        --green: #526e56;
+        --gold: #e2bd73;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: "NeueBit", "Courier New", monospace;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+      }
+
+      button { font: inherit; }
+
+      .page {
+        width: min(1120px, 100%);
+        min-height: 100vh;
+        margin: 0 auto;
+        padding: 26px clamp(18px, 4vw, 48px) 28px;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .topbar, .footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .brand { color: var(--ink); font-size: 13px; }
+      .edition, .hint, .footer-note { color: var(--muted); }
+      .edition { text-align: right; }
+
+      main {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+      }
+
+      .heading {
+        display: flex;
+        justify-content: space-between;
+        align-items: end;
+        gap: 20px;
+        margin: 30px 0 8px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(24px, 4vw, 38px);
+        font-weight: 400;
+        letter-spacing: 0.12em;
+      }
+
+      .hint { margin: 0 0 5px; text-align: right; line-height: 1.7; }
+
+      .tree-frame {
+        position: relative;
+        height: clamp(380px, 60vh, 660px);
+        min-height: 360px;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+        overflow: hidden;
+        touch-action: none;
+      }
+
+      canvas { display: block; width: 100%; height: 100%; }
+      .tree-frame.is-dragging canvas { cursor: grabbing; }
+      canvas { cursor: crosshair; }
+
+      .canvas-label {
+        position: absolute;
+        left: 0;
+        top: 16px;
+        color: var(--muted);
+        pointer-events: none;
+      }
+
+      .tray {
+        display: flex;
+        align-items: center;
+        gap: clamp(10px, 2vw, 22px);
+        padding: 18px 0 14px;
+      }
+
+      .tray-label {
+        flex: 0 0 auto;
+        margin-right: auto;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+
+      .ornament {
+        --orb: #c76b55;
+        position: relative;
+        width: 46px;
+        height: 46px;
+        flex: 0 0 46px;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 50%;
+        background:
+          radial-gradient(ellipse at 34% 27%, rgba(255,255,255,.82) 0 2%, rgba(255,255,255,.35) 3% 7%, transparent 20%),
+          radial-gradient(circle at 38% 34%, color-mix(in srgb, var(--orb), white 28%), var(--orb) 44%, color-mix(in srgb, var(--orb), black 52%) 100%);
+        box-shadow: inset -5px -5px 10px rgba(0,0,0,.62), inset 3px 3px 7px rgba(255,255,255,.2), 0 0 0 1px rgba(255,255,255,.1);
+        cursor: grab;
+        touch-action: none;
+        transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+      }
+
+      .ornament::before, .ornament::after {
+        position: absolute;
+        content: "";
+        pointer-events: none;
+      }
+
+      .ornament::before {
+        inset: 9px 18px;
+        border-left: 1px solid rgba(255,255,255,.48);
+        border-right: 1px solid rgba(0,0,0,.28);
+        border-radius: 50%;
+        transform: rotate(28deg);
+      }
+
+      .ornament::after {
+        top: -4px;
+        left: 17px;
+        width: 10px;
+        height: 5px;
+        border: 1px solid rgba(232,229,221,.7);
+        background: #8d8a7f;
+      }
+
+      .ornament:hover, .ornament:focus-visible, .ornament[aria-pressed="true"] {
+        outline: none;
+        border-color: var(--ink);
+        transform: translateY(-4px);
+        box-shadow: inset -5px -5px 10px rgba(0,0,0,.62), 0 0 0 3px rgba(232,229,221,.11);
+      }
+
+      .ornament:active { cursor: grabbing; }
+      .ornament[data-color="ruby"] { --orb: #c6514e; }
+      .ornament[data-color="gold"] { --orb: #d3a94f; }
+      .ornament[data-color="ice"] { --orb: #7caab0; }
+      .ornament[data-color="plum"] { --orb: #9474a5; }
+      .ornament[data-color="pearl"] { --orb: #d9d4c6; }
+
+      .footer { padding-top: 10px; }
+      .footer-note { line-height: 1.6; }
+      .reset {
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        background: transparent;
+        color: var(--ink);
+        cursor: pointer;
+      }
+      .reset:hover, .reset:focus-visible { border-color: var(--ink); outline: none; }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      @media (max-width: 560px) {
+        .page { padding-top: 18px; padding-bottom: 18px; }
+        .heading { align-items: start; flex-direction: column; gap: 8px; margin-top: 24px; }
+        .hint { text-align: left; }
+        .tree-frame { height: min(56vh, 540px); min-height: 340px; }
+        .tray { flex-wrap: wrap; gap: 16px; }
+        .tray-label { flex-basis: 100%; }
+        .ornament { width: 42px; height: 42px; flex-basis: 42px; }
+        .ornament::after { left: 15px; }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { transition-duration: 0.01ms !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="topbar">
+        <div class="brand">TOL.IS</div>
+        <div class="edition">A LITTLE POCKET OF WINTER&nbsp; / &nbsp;NO. 12</div>
+      </header>
+
+      <main>
+        <div class="heading">
+          <h1>THE CHRISTMAS TREE</h1>
+          <p class="hint">PICK UP AN ORNAMENT.<br />FIND IT A LITTLE SPOT.</p>
+        </div>
+
+        <section class="tree-frame" id="tree-frame" aria-label="Interactive Christmas tree">
+          <span class="canvas-label">YOUR TREE&nbsp; — &nbsp;<span id="count">00</span></span>
+          <canvas id="tree-canvas" aria-label="Christmas tree. Select an ornament below, then click or drag onto the tree."></canvas>
+        </section>
+
+        <div class="tray" aria-label="Ornament collection">
+          <div class="tray-label">GLASS ORNAMENTS<br /><span id="selected-label">CHOOSE ONE TO BEGIN</span></div>
+          <button class="ornament" type="button" data-color="ruby" aria-label="Ruby red ornament" title="Ruby red"></button>
+          <button class="ornament" type="button" data-color="gold" aria-label="Golden ornament" title="Gold"></button>
+          <button class="ornament" type="button" data-color="ice" aria-label="Icy blue ornament" title="Ice blue"></button>
+          <button class="ornament" type="button" data-color="plum" aria-label="Plum ornament" title="Plum"></button>
+          <button class="ornament" type="button" data-color="pearl" aria-label="Pearl ornament" title="Pearl"></button>
+        </div>
+      </main>
+
+      <footer class="footer">
+        <div class="footer-note">MADE OF STRINGS, LIGHT &amp; A LITTLE BIT OF MAGIC.</div>
+        <button class="reset" id="reset" type="button">START AGAIN</button>
+      </footer>
+      <div class="sr-only" id="announcement" aria-live="polite"></div>
+    </div>
+
+    <script>
+      (() => {
+        const canvas = document.getElementById('tree-canvas');
+        const frame = document.getElementById('tree-frame');
+        const ctx = canvas.getContext('2d');
+        const buttons = Array.from(document.querySelectorAll('.ornament'));
+        const countLabel = document.getElementById('count');
+        const selectedLabel = document.getElementById('selected-label');
+        const announcement = document.getElementById('announcement');
+        const colors = {
+          ruby: { base: '#c6514e', light: '#f5b2a1', dark: '#642e38', pattern: '#ffe0c4' },
+          gold: { base: '#d3a94f', light: '#fff0ad', dark: '#70502b', pattern: '#fff4d2' },
+          ice: { base: '#7caab0', light: '#d4f4ed', dark: '#344e68', pattern: '#e5ffff' },
+          plum: { base: '#9474a5', light: '#e4bee0', dark: '#44354f', pattern: '#f6d9f0' },
+          pearl: { base: '#d9d4c6', light: '#ffffff', dark: '#77776d', pattern: '#fffdf1' },
+        };
+        let ornaments = [];
+        let selected = null;
+        let moving = -1;
+        let dragItem = null;
+        let dragStart = null;
+        let isPaletteDrag = false;
+        let width = 0;
+        let height = 0;
+        let dpr = 1;
+        let geometry;
+
+        function treeShape() {
+          const cx = width * 0.5;
+          const top = height * 0.13;
+          const bottom = height * 0.89;
+          const treeWidth = Math.min(width * 0.68, height * 0.88, 470);
+          const half = treeWidth * 0.5;
+          return { cx, top, bottom, half, starY: top - height * 0.035 };
+        }
+
+        function treeWidthAt(y) {
+          const t = Math.max(0, Math.min(1, (y - geometry.top) / (geometry.bottom - geometry.top)));
+          return geometry.half * t;
+        }
+
+        function isTreePoint(x, y, radius) {
+          const { cx, top, bottom } = geometry;
+          if (y < top + 8 || y > bottom - 4) return false;
+          return Math.abs(x - cx) < Math.max(0, treeWidthAt(y) - radius * 0.65);
+        }
+
+        function resize() {
+          const rect = canvas.getBoundingClientRect();
+          dpr = Math.min(window.devicePixelRatio || 1, 2);
+          width = rect.width;
+          height = rect.height;
+          canvas.width = Math.round(width * dpr);
+          canvas.height = Math.round(height * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          geometry = treeShape();
+          draw();
+        }
+
+        function drawStar(cx, cy, outer, inner, points) {
+          ctx.beginPath();
+          for (let i = 0; i < points * 2; i++) {
+            const radius = i % 2 === 0 ? outer : inner;
+            const angle = -Math.PI / 2 + i * Math.PI / points;
+            const x = cx + Math.cos(angle) * radius;
+            const y = cy + Math.sin(angle) * radius;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+        }
+
+        function traceTree() {
+          const { cx, top, bottom, half } = geometry;
+          ctx.beginPath();
+          ctx.moveTo(cx, top);
+          ctx.lineTo(cx - half * 0.48, top + (bottom - top) * 0.35);
+          ctx.lineTo(cx - half * 0.31, top + (bottom - top) * 0.34);
+          ctx.lineTo(cx - half * 0.73, top + (bottom - top) * 0.64);
+          ctx.lineTo(cx - half * 0.52, top + (bottom - top) * 0.63);
+          ctx.lineTo(cx - half, bottom - (bottom - top) * 0.12);
+          ctx.quadraticCurveTo(cx - half * 0.82, bottom - 3, cx, bottom);
+          ctx.quadraticCurveTo(cx + half * 0.82, bottom - 3, cx + half, bottom - (bottom - top) * 0.12);
+          ctx.lineTo(cx + half * 0.52, top + (bottom - top) * 0.63);
+          ctx.lineTo(cx + half * 0.73, top + (bottom - top) * 0.64);
+          ctx.lineTo(cx + half * 0.31, top + (bottom - top) * 0.34);
+          ctx.lineTo(cx + half * 0.48, top + (bottom - top) * 0.35);
+          ctx.closePath();
+        }
+
+        function drawTree() {
+          const { cx, top, bottom, half, starY } = geometry;
+          const fill = ctx.createLinearGradient(cx - half, 0, cx + half, 0);
+          fill.addColorStop(0, '#142019');
+          fill.addColorStop(0.5, '#263a2b');
+          fill.addColorStop(1, '#101912');
+
+          traceTree();
+          ctx.fillStyle = fill;
+          ctx.fill();
+          ctx.save();
+          traceTree();
+          ctx.clip();
+
+          for (let i = -14; i <= 14; i++) {
+            const x = cx + i * 18;
+            ctx.beginPath();
+            ctx.moveTo(x - height * 0.12, top - 8);
+            ctx.bezierCurveTo(x + height * 0.2, top + height * 0.28, x - height * 0.12, top + height * 0.55, x + height * 0.2, bottom + 12);
+            ctx.strokeStyle = i % 3 === 0 ? 'rgba(190, 211, 176, .28)' : 'rgba(153, 183, 145, .17)';
+            ctx.lineWidth = i % 3 === 0 ? 1.3 : 0.85;
+            ctx.stroke();
+          }
+
+          for (let i = -13; i <= 13; i++) {
+            const x = cx + i * 18;
+            ctx.beginPath();
+            ctx.moveTo(x + height * 0.11, top - 8);
+            ctx.bezierCurveTo(x - height * 0.18, top + height * 0.3, x + height * 0.14, top + height * 0.56, x - height * 0.19, bottom + 12);
+            ctx.strokeStyle = 'rgba(220, 226, 195, .13)';
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+          }
+
+          for (let y = top + 24; y < bottom; y += 22) {
+            ctx.beginPath();
+            ctx.moveTo(cx - half, y);
+            ctx.quadraticCurveTo(cx, y + 9 * Math.sin(y * 0.03), cx + half, y);
+            ctx.strokeStyle = 'rgba(195, 209, 171, .12)';
+            ctx.lineWidth = 0.75;
+            ctx.stroke();
+          }
+
+          for (let i = 0; i < 24; i++) {
+            const t = (i + 1) / 25;
+            const y = top + t * (bottom - top);
+            const span = treeWidthAt(y) * 0.82;
+            const x = cx + Math.sin(i * 12.31) * span;
+            ctx.beginPath();
+            ctx.arc(x, y, i % 4 === 0 ? 1.8 : 1.1, 0, Math.PI * 2);
+            ctx.fillStyle = i % 3 === 0 ? 'rgba(232, 202, 137, .72)' : 'rgba(213, 227, 181, .54)';
+            ctx.fill();
+          }
+          ctx.restore();
+
+          traceTree();
+          ctx.strokeStyle = 'rgba(191, 210, 178, .62)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          for (const [y, span] of [
+            [top + (bottom - top) * 0.35, 0.48],
+            [top + (bottom - top) * 0.64, 0.73],
+            [bottom - (bottom - top) * 0.12, 1],
+          ]) {
+            ctx.beginPath();
+            ctx.moveTo(cx - half * span, y);
+            ctx.quadraticCurveTo(cx, y + 8, cx + half * span, y);
+            ctx.strokeStyle = 'rgba(211, 220, 195, .55)';
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+          }
+
+          const star = ctx.createRadialGradient(cx, starY, 2, cx, starY, 37);
+          star.addColorStop(0, 'rgba(255, 227, 157, .27)');
+          star.addColorStop(1, 'rgba(255, 227, 157, 0)');
+          ctx.fillStyle = star;
+          ctx.beginPath();
+          ctx.arc(cx, starY, 37, 0, Math.PI * 2);
+          ctx.fill();
+          drawStar(cx, starY, Math.max(18, Math.min(25, width * 0.035)), 8, 5);
+          ctx.fillStyle = '#e8c879';
+          ctx.shadowColor = 'rgba(255, 222, 146, .75)';
+          ctx.shadowBlur = 18;
+          ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = '#fff1be';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(cx - 16, bottom + 1);
+          ctx.lineTo(cx - 13, bottom - 20);
+          ctx.lineTo(cx + 13, bottom - 20);
+          ctx.lineTo(cx + 16, bottom + 1);
+          ctx.closePath();
+          ctx.fillStyle = '#43372a';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(222, 190, 126, .48)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        function drawOrnament(item, x, y, radius, ghost) {
+          const color = colors[item.color];
+          ctx.save();
+          ctx.globalAlpha = ghost ? 0.68 : 1;
+          ctx.shadowColor = ghost ? 'transparent' : 'rgba(0,0,0,.55)';
+          ctx.shadowBlur = ghost ? 0 : 9;
+          ctx.shadowOffsetY = ghost ? 0 : 4;
+          const orb = ctx.createRadialGradient(x - radius * 0.34, y - radius * 0.4, radius * 0.05, x, y, radius);
+          orb.addColorStop(0, color.light);
+          orb.addColorStop(0.28, color.base);
+          orb.addColorStop(0.78, color.dark);
+          orb.addColorStop(1, '#151515');
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fillStyle = orb;
+          ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(x, y, radius * 0.84, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.translate(x, y);
+          ctx.rotate(item.angle || 0);
+          for (let i = -2; i <= 2; i++) {
+            ctx.beginPath();
+            ctx.ellipse(i * radius * 0.42, 0, radius * 0.13, radius * 1.2, 0, 0, Math.PI * 2);
+            ctx.strokeStyle = color.pattern;
+            ctx.globalAlpha = ghost ? 0.45 : 0.7;
+            ctx.lineWidth = i === 0 ? 1.15 : 0.8;
+            ctx.stroke();
+          }
+          ctx.beginPath();
+          ctx.arc(0, 0, radius * 0.48, 0, Math.PI * 2);
+          ctx.strokeStyle = color.pattern;
+          ctx.globalAlpha = 0.62;
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+          ctx.restore();
+          ctx.globalAlpha = ghost ? 0.68 : 1;
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255,255,255,.5)';
+          ctx.lineWidth = 0.85;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.ellipse(x - radius * 0.32, y - radius * 0.4, radius * 0.11, radius * 0.2, -0.5, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255,255,255,.78)';
+          ctx.fill();
+          ctx.fillStyle = '#c9bd9a';
+          ctx.fillRect(x - 4, y - radius - 4, 8, 4);
+          ctx.strokeStyle = 'rgba(255,255,255,.65)';
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(x - 4, y - radius - 4, 8, 4);
+          ctx.restore();
+        }
+
+        function draw() {
+          if (!width || !height) return;
+          ctx.clearRect(0, 0, width, height);
+          const { cx, top, bottom, starY } = geometry;
+          const glow = ctx.createRadialGradient(cx, height * 0.48, 10, cx, height * 0.48, Math.min(width, height) * 0.48);
+          glow.addColorStop(0, 'rgba(41, 58, 42, .16)');
+          glow.addColorStop(1, 'rgba(8, 8, 9, 0)');
+          ctx.fillStyle = glow;
+          ctx.fillRect(0, 0, width, height);
+
+          for (let i = 0; i < 26; i++) {
+            const x = (Math.sin(i * 19.17) * 0.5 + 0.5) * width;
+            const y = (Math.sin(i * 7.37 + 1.4) * 0.5 + 0.5) * height;
+            if (Math.abs(x - cx) < treeWidthAt(y) + 32 && y > top && y < bottom) continue;
+            ctx.fillStyle = i % 4 === 0 ? 'rgba(226, 189, 115, .62)' : 'rgba(218, 223, 207, .38)';
+            ctx.fillRect(x, y, i % 4 === 0 ? 2 : 1, i % 4 === 0 ? 2 : 1);
+          }
+
+          drawTree();
+          ornaments.forEach((item, index) => {
+            drawOrnament(item, item.x * width, item.y * height, item.r, false);
+            if (index === moving && item.focused) {
+              ctx.beginPath();
+              ctx.arc(item.x * width, item.y * height, item.r + 5, 0, Math.PI * 2);
+              ctx.strokeStyle = 'rgba(255,255,255,.5)';
+              ctx.setLineDash([2, 3]);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+          });
+          if (dragItem && isPaletteDrag && dragStart) {
+            drawOrnament(dragItem, dragStart.x, dragStart.y, 15, true);
+          }
+          if (selected) {
+            const indicatorY = Math.max(16, starY - 27);
+            ctx.fillStyle = 'rgba(232, 229, 221, .65)';
+            ctx.font = '10px "Courier New", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('CLICK THE TREE TO PLACE', cx, indicatorY);
+          }
+        }
+
+        function pointerPosition(event) {
+          const rect = canvas.getBoundingClientRect();
+          return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+        }
+
+        function nearestOrnament(x, y) {
+          for (let i = ornaments.length - 1; i >= 0; i--) {
+            const item = ornaments[i];
+            const dx = item.x * width - x;
+            const dy = item.y * height - y;
+            if (dx * dx + dy * dy < (item.r + 8) * (item.r + 8)) return i;
+          }
+          return -1;
+        }
+
+        function addOrnament(color, x, y) {
+          const radius = 15;
+          if (!isTreePoint(x, y, radius)) return false;
+          ornaments.push({ color, x: x / width, y: y / height, r: radius, angle: Math.random() * Math.PI });
+          countLabel.textContent = String(ornaments.length).padStart(2, '0');
+          announcement.textContent = `${colors[color] ? color : 'Glass'} ornament placed on the tree. ${ornaments.length} ornaments total.`;
+          draw();
+          return true;
+        }
+
+        function selectColor(color) {
+          selected = color;
+          selectedLabel.textContent = `${color.toUpperCase()} SELECTED`;
+          buttons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.color === color)));
+          draw();
+        }
+
+        buttons.forEach((button) => {
+          button.setAttribute('aria-pressed', 'false');
+          button.addEventListener('click', () => {
+            if (isPaletteDrag) return;
+            selectColor(button.dataset.color);
+          });
+          button.addEventListener('pointerdown', (event) => {
+            if (event.button !== 0) return;
+            dragItem = { color: button.dataset.color, r: 15, angle: 0 };
+            dragStart = { x: event.clientX, y: event.clientY };
+            isPaletteDrag = false;
+          });
+        });
+
+        window.addEventListener('pointermove', (event) => {
+          if (!dragItem || !dragStart) return;
+          if (Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y) > 7) {
+            isPaletteDrag = true;
+            frame.classList.add('is-dragging');
+            const rect = canvas.getBoundingClientRect();
+            dragStart.x = event.clientX - rect.left;
+            dragStart.y = event.clientY - rect.top;
+            draw();
+          }
+        });
+
+        window.addEventListener('pointerup', (event) => {
+          if (!dragItem) return;
+          if (isPaletteDrag) {
+            const rect = canvas.getBoundingClientRect();
+            const x = event.clientX - rect.left;
+            const y = event.clientY - rect.top;
+            if (x >= 0 && x <= rect.width && y >= 0 && y <= rect.height) {
+              addOrnament(dragItem.color, x, y);
+              selectColor(dragItem.color);
+            }
+          }
+          dragItem = null;
+          dragStart = null;
+          isPaletteDrag = false;
+          frame.classList.remove('is-dragging');
+          draw();
+        });
+
+        canvas.addEventListener('pointerdown', (event) => {
+          const pos = pointerPosition(event);
+          const index = nearestOrnament(pos.x, pos.y);
+          if (index >= 0) {
+            moving = index;
+            ornaments[index].focused = true;
+            canvas.setPointerCapture(event.pointerId);
+            return;
+          }
+          if (selected && isTreePoint(pos.x, pos.y, 15)) {
+            addOrnament(selected, pos.x, pos.y);
+            event.preventDefault();
+          }
+        });
+
+        canvas.addEventListener('pointermove', (event) => {
+          if (moving < 0) return;
+          const pos = pointerPosition(event);
+          if (isTreePoint(pos.x, pos.y, ornaments[moving].r)) {
+            ornaments[moving].x = pos.x / width;
+            ornaments[moving].y = pos.y / height;
+            draw();
+          }
+        });
+
+        function finishMove() {
+          if (moving >= 0) {
+            ornaments[moving].focused = false;
+            moving = -1;
+            draw();
+          }
+        }
+        canvas.addEventListener('pointerup', finishMove);
+        canvas.addEventListener('pointercancel', finishMove);
+
+        document.getElementById('reset').addEventListener('click', () => {
+          ornaments = [];
+          countLabel.textContent = '00';
+          announcement.textContent = 'The tree is clear and ready for ornaments.';
+          draw();
+        });
+
+        window.addEventListener('resize', resize);
+        resize();
+      })();
+    </script>
+  </body>
+</html>

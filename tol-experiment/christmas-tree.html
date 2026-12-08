@@ -220,7 +220,7 @@
 
         <section class="tree-frame" id="tree-frame" aria-label="Interactive Christmas tree">
           <span class="canvas-label">YOUR TREE&nbsp; — &nbsp;<span id="count">00</span></span>
-          <canvas id="tree-canvas" aria-label="Christmas tree. Select an ornament below, then click or drag onto the tree."></canvas>
+          <canvas id="tree-canvas" tabindex="0" aria-label="Christmas tree. Select an ornament below, then click or drag onto the tree."></canvas>
         </section>
 
         <div class="tray" aria-label="Ornament collection">
@@ -261,6 +261,7 @@
         let moving = -1;
         let dragItem = null;
         let dragStart = null;
+        let dragPosition = null;
         let isPaletteDrag = false;
         let width = 0;
         let height = 0;
@@ -522,7 +523,7 @@
             }
           });
           if (dragItem && isPaletteDrag && dragStart) {
-            drawOrnament(dragItem, dragStart.x, dragStart.y, 15, true);
+            drawOrnament(dragItem, dragPosition.x, dragPosition.y, 15, true);
           }
           if (selected) {
             const indicatorY = Math.max(16, starY - 27);
@@ -575,6 +576,7 @@
             if (event.button !== 0) return;
             dragItem = { color: button.dataset.color, r: 15, angle: 0 };
             dragStart = { x: event.clientX, y: event.clientY };
+            dragPosition = null;
             isPaletteDrag = false;
           });
         });
@@ -584,9 +586,10 @@
           if (Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y) > 7) {
             isPaletteDrag = true;
             frame.classList.add('is-dragging');
+          }
+          if (isPaletteDrag) {
             const rect = canvas.getBoundingClientRect();
-            dragStart.x = event.clientX - rect.left;
-            dragStart.y = event.clientY - rect.top;
+            dragPosition = { x: event.clientX - rect.left, y: event.clientY - rect.top };
             draw();
           }
         });
@@ -604,6 +607,7 @@
           }
           dragItem = null;
           dragStart = null;
+          dragPosition = null;
           isPaletteDrag = false;
           frame.classList.remove('is-dragging');
           draw();
@@ -621,6 +625,13 @@
           if (selected && isTreePoint(pos.x, pos.y, 15)) {
             addOrnament(selected, pos.x, pos.y);
             event.preventDefault();
+          }
+        });
+
+        canvas.addEventListener('keydown', (event) => {
+          if ((event.key === 'Enter' || event.key === ' ') && selected) {
+            event.preventDefault();
+            addOrnament(selected, geometry.cx, geometry.top + (geometry.bottom - geometry.top) * 0.56);
           }
         });
 

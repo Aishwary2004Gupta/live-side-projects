@@ -1571,7 +1571,6 @@ body.rp-focus #rp-now { display:block; }
         <span>Camera views: default, top, front</span><em><kbd>D</kbd> <kbd>O</kbd> <kbd>F</kbd></em>
         <span>Lyrics view: rotating disc in the middle, lyrics all around it (<kbd>L</kbd> switches the layout)</span><em><kbd>V</kbd></em>
         <span>Lyrics a little off? Click the line you are hearing (or use the arrow keys); it is remembered for that song</span><em><kbd>↑</kbd> <kbd>↓</kbd></em>
-        <span>Find where the lyrics start for the song that is playing (in the lyrics view)</span><em><kbd>K</kbd></em>
         <span>Move through the clip: drag the timeline (both views), or press ← →</span><em><kbd>←</kbd> <kbd>→</kbd></em>
         <span>Power saver: sharper edges and resolution are traded for less heat and battery use. It draws at 30 frames a second instead of 60, at lower resolution, with softer edge smoothing (phones and low-power computers start in it)</span><em><kbd>P</kbd></em>
         <span>Hide every control, leaving just the player and the music</span><em><kbd>H</kbd></em>
@@ -1858,7 +1857,7 @@ body.rp-focus #rp-now { display:block; }
 #rp-np .topbtns { position:absolute; top:2.6vh; left:2.2vw; z-index:3; display:flex; gap:1.1vh; }
 #rp-np:not(.center) .topbtns { left:auto; right:4vw; }
 #rp-np .topbtns button { position:static; left:auto; top:auto; opacity:1; display:inline-flex; align-items:center; gap:.9vh; height:4.2vh; min-height:30px; padding:0 1.5vh; border:1px solid var(--np-btn-line); border-radius:2.1vh; background:var(--np-btn-bg); color:var(--np-btn-ink); font:500 1.45vh/1 Inter,-apple-system,system-ui,sans-serif; letter-spacing:.08em; cursor:pointer; backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); width:auto; }
-#rp-np .topbtns button:hover { background:var(--np-btn-bgh); } #rp-np .topbtns .find.busy { opacity:.55; }
+#rp-np .topbtns button:hover { background:var(--np-btn-bgh); }
 #rp-np .topbtns kbd { font:inherit; font-size:1.1vh; letter-spacing:0; padding:.3vh .7vh; border:1px solid var(--np-btn-line); border-radius:.6vh; color:var(--np-dim); }
 #rp-np:not(.center) .meta { top:9.2vh; }
 #rp-np .sync { color:var(--np-dim); font-size:1.4vh; }
@@ -1876,7 +1875,6 @@ body.rp-focus #rp-now { display:block; }
         <button class="close" type="button" aria-label="Back to the record player" title="Back to the record player (Esc)">✕ <kbd>Esc</kbd></button>
         <button class="lay" type="button" title="Switch between disc-in-the-middle and disc-at-the-side (L)">LAYOUT <kbd>L</kbd></button>
         <button class="srch" type="button" title="Search for another song (/)">SEARCH <kbd>/</kbd></button>
-        <button class="find" type="button" title="Find where the lyrics start for the song that is playing (K)">FIND LYRICS <kbd>K</kbd></button>
         <button class="thm" type="button" title="Light or dark (T)" aria-label="Switch between light and dark"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg> <kbd>T</kbd></button>
       </div>
       <div class="sync" hidden><span>lyrics timing</span><button type="button" data-a="m" aria-label="Lyrics later">−</button><em>+0.0s</em><button type="button" data-a="p" aria-label="Lyrics later">+</button><button type="button" class="ch" data-a="c" title="Try the next chorus" hidden>chorus ⟳</button></div>
@@ -1887,7 +1885,7 @@ body.rp-focus #rp-now { display:block; }
     document.body.appendChild(root);
     const cv = root.querySelector('canvas'), cx = cv.getContext('2d'), wheel = root.querySelector('.wheel');
     const mT = root.querySelector('.meta b'), mA = root.querySelector('.meta span'), ppB = root.querySelector('.pp'), clB = root.querySelector('.clock b'), clD = root.querySelector('.clock span');
-    const hintBar = root.querySelector('.hintbar'), hintMsg = hintBar.querySelector('.m'), findBtn = root.querySelector('.find'),sync = root.querySelector('.sync'), syncV = sync.querySelector('em'), mk = root.querySelector('.mk'), layBtn = root.querySelector('.lay');
+    const hintBar = root.querySelector('.hintbar'), hintMsg = hintBar.querySelector('.m'), sync = root.querySelector('.sync'), syncV = sync.querySelector('em'), mk = root.querySelector('.mk'), layBtn = root.querySelector('.lay');
     const ICON_PAUSE = '<svg viewBox="0 0 16 16"><path d="M4.5 3h2.6v10H4.5zM8.9 3h2.6v10H8.9z"/></svg>', ICON_PLAY = '<svg viewBox="0 0 16 16"><path d="M5 3v10l8-5z"/></svg>';
 
     function labelTex(title, artist, pal) {                                          // pale paper label with text round the rim
@@ -2083,27 +2081,15 @@ body.rp-focus #rp-now { display:block; }
         setSyncLbl(lyr.note ? 'listening to the clip to find its place in the song…' : lyr.approx ? 'timing is approximate · click the line you hear' : '');
         afterSync(mine); });
     }
-    function afterSync(mine, manual) {                                               // when the audio analysis finishes, follow its answer (manual: you asked for it with FIND LYRICS)
+    function afterSync(mine) {                                                       // when the audio analysis finishes, follow its answer
       if (!mine.syncP) { lyr.finding = false; return; }
       Promise.race([mine.syncP, new Promise(r => setTimeout(() => r(null), 30000))]).then(res => {
         if (track !== mine || !lyr.note) return; lyr.finding = false;
         if (lyr.user) return;                                                       // you already set it yourself
         if (res && typeof res.off === 'number') { lyr.off = res.off; lyr.unsure = false; rewindow(true); showAdj(); setSyncLbl(res.sure ? 'in sync with the audio' : 'best match to the audio'); }
-        else if (manual) { lyr.unsure = true; rewindow(true); setSyncLbl('couldn’t read the audio · scroll to the line you hear and click it'); }          // the audio is not readable: you point at the line instead
         else setSyncLbl('estimated · the audio could not be read · click a line to correct it');
       });
     }
-    function findLyrics() {                                                          // FIND LYRICS: work out where the lyrics start for the song that is playing
-      const t = track;
-      if (!t) { toast('Choose a song first, then I can find where its lyrics start.'); return; }
-      if (lyr.finding) return;
-      if (!lyr.note || !lyr.all) { toast(lyr.approx ? 'These lyrics have no timing, so there is nothing to find. Click the line you hear instead.' : 'The lyrics are still loading, or this song has none.'); return; }
-      try { localStorage.removeItem(syncKeyOf(t)); } catch (e) {}                    // forget any timing from before: look again from scratch
-      lyr.user = false; lyr.adj = 0; lyr.unsure = false; lyr.finding = true; showAdj();
-      setSyncLbl('listening to the clip to find where the lyrics start…');
-      t.syncP = null; prep(t); afterSync(t, true);
-    }
-
     // ── drawing ──
     const sheenGrad = () => null;
     function drawDisc(ang, p, dt, g, o) {
@@ -2204,8 +2190,7 @@ body.rp-focus #rp-now { display:block; }
       if (W !== innerWidth || H !== innerHeight) resize();
       const k = (track ? track.title + '|' + track.artist : 'def') + (cur.img ? 'i' : '');
       if (k !== key) { const had = npAnim && open && !REDUCED; npAnim = false; const old = { tex, lab: nxt.lab }; key = k; setTrack(); if (had) { npSwap = { t: 0, old }; wheel.classList.remove('in'); void wheel.offsetWidth; wheel.classList.add('in'); } }
-      { const ask = !!lyr.unsure, show = !!lyr.finding || ask; if (hintBar.hidden === show) hintBar.hidden = !show; wheel.style.visibility = lyr.finding ? 'hidden' : ''; findBtn.classList.toggle('busy', !!lyr.finding);
-        if (show) { const msg = ask ? 'Couldn’t hear where the lyrics start. Scroll to the line you hear and click it.' : 'Finding where the lyrics start…'; if (hintMsg.textContent !== msg) hintMsg.textContent = msg; } }
+      { const show = !!lyr.finding; if (hintBar.hidden === show) hintBar.hidden = !show; wheel.style.visibility = show ? 'hidden' : ''; if (show && hintMsg.textContent !== 'Finding where the lyrics start…') hintMsg.textContent = 'Finding where the lyrics start…'; }
       if (lyr.note && !lyr.winDur && isFinite(au.duration) && au.duration > 1) { lyr.winDur = true; rewindow(); }          // the clip's real length is known now
       const t = pos(), d = dur(), p = Math.max(0, Math.min(1, t / d)), pn = performance.now();
       if (t !== clk.a) { clk.a = t; clk.s = pn; }                                    // the audio clock only ticks every so often: carry it forward smoothly between ticks
@@ -2243,14 +2228,13 @@ body.rp-focus #rp-now { display:block; }
     tp.addEventListener('pointerdown', e => { const b = e.target.closest('button'); if (!b || e.button !== 0) return; e.preventDefault(); tpAt = performance.now(); tpAct(b.dataset.a); });      // act on the press itself: no waiting for the click
     tp.addEventListener('click', e => { const b = e.target.closest('button'); if (!b || performance.now() - tpAt < 700) return; tpAct(b.dataset.a); });                   // keyboard activation
     tp.querySelectorAll('button').forEach(b => { b.addEventListener('pointerenter', () => fillTip(b)); b.addEventListener('focus', () => fillTip(b)); });
-    findBtn.addEventListener('click', findLyrics);
     root.querySelector('.thm').addEventListener('click', () => { const b = document.getElementById('theme'); if (b) b.click(); });
     root.addEventListener('wheel', e => { if (!lyr.unsure || !els.length) return; e.preventDefault(); lyr.browse = Math.max(0, Math.min(els.length - 1, (lyr.browse || 0) + e.deltaY / 110)); }, { passive: false });
     root.querySelector('.srch').addEventListener('click', () => { if (window.__rpSearch) window.__rpSearch(); });
     sync.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.a === 'c') nextChorus(); else adjust(b.dataset.a === 'p' ? 0.5 : -0.5); });
     wheel.addEventListener('click', e => { const el = e.target.closest('.ln'); if (!el) return; alignTo(els.findIndex(o => o.el === el)); });
     addEventListener('keydown', e => { if (!open) return; const tg = e.target; if ((tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.isContentEditable)) || e.ctrlKey || e.metaKey || e.altKey) return;       // typing a song name must not trigger shortcuts
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggle(false); } else if (e.key === 'l' || e.key === 'L') { setLayout(layout === 'center' ? 'side' : 'center'); } else if (e.key === 'k' || e.key === 'K') { e.preventDefault(); findLyrics(); } else if (e.key === '[' || e.key === ']') adjust(e.key === ']' ? 0.5 : -0.5); else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); (lyr.unsure ? (lyr.browse = Math.min(els.length - 1, Math.round(lyr.browse || 0) + 1)) : alignTo(idxNow + 1)); } else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); (lyr.unsure ? (lyr.browse = Math.max(0, Math.round(lyr.browse || 0) - 1)) : alignTo(idxNow - 1)); } }, true);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggle(false); } else if (e.key === 'l' || e.key === 'L') { setLayout(layout === 'center' ? 'side' : 'center'); } else if (e.key === '[' || e.key === ']') adjust(e.key === ']' ? 0.5 : -0.5); else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); (lyr.unsure ? (lyr.browse = Math.min(els.length - 1, Math.round(lyr.browse || 0) + 1)) : alignTo(idxNow + 1)); } else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); (lyr.unsure ? (lyr.browse = Math.max(0, Math.round(lyr.browse || 0) - 1)) : alignTo(idxNow - 1)); } }, true);
     cv.addEventListener('pointerdown', e => { if (e.button !== 0) return; const g = geom(), dx = e.clientX - g.Cx, dy = e.clientY - g.Cy; if (Math.hypot(dx, dy) > g.R || busy()) return; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; drag = { kind: 'spin2d', a: Math.atan2(dy, dx), dAng: 0, moved: true, x: e.clientX, y: e.clientY }; });
     cv.addEventListener('pointermove', e => { if (!drag || drag.kind !== 'spin2d') return; const g = geom(), a = Math.atan2(e.clientY - g.Cy, e.clientX - g.Cx), d = ((a - drag.a) + Math.PI * 3) % (Math.PI * 2) - Math.PI; rotA -= d; drag.dAng -= d; drag.a = a; });
     const up = () => { if (drag && drag.kind === 'spin2d') { drag = null; cv.style.cursor = ''; } };

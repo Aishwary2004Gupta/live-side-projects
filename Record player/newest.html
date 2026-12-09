@@ -1215,6 +1215,10 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
   const onAuMeta = () => { if (seekTo != null && isFinite(au.duration)) { try { au.currentTime = seekTo * au.duration; } catch (e) {} seekTo = null; } };
   const onAuEnded = () => { if (st.mode === 'play') { st.mode = 'return'; st.on = false; render(); } };
   au.addEventListener('loadedmetadata', onAuMeta); au.addEventListener('ended', onAuEnded);
+  let loopOn = false; try { loopOn = localStorage.getItem('rp-loop') === '1'; } catch (e) {}            // loop is off until you switch it on
+  au.loop = loopOn;                                                                  // with loop on the song never "ends": it starts again at once, the disc keeps turning
+  function setLoop(on) { loopOn = !!on; au.loop = loopOn; try { localStorage.setItem('rp-loop', loopOn ? '1' : '0'); } catch (e) {} if (window.__rpLoopUI) window.__rpLoopUI(loopOn); toast(loopOn ? 'Loop is on: the song plays again as soon as it ends.' : 'Loop is off.', 3200); }
+  window.__rpLoopToggle = () => setLoop(!loopOn); window.__rpLoopGet = () => loopOn;
 
   // ── default record: when no song is chosen the blank record plays a little lo-fi loop, synthesised here (works offline) ──
   let actx = null, defBuf = null, defSrc = null, defGain = null, defOn = false, dfade = 0;
@@ -1328,6 +1332,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     if (e.key === '?') { if (window.__rpHelp) window.__rpHelp(true); return true; }
     if (e.key === 'h' || e.key === 'H') { setFocus(!document.body.classList.contains('rp-focus')); return true; }
     if (e.key === 'v' || e.key === 'V') { NP.toggle(); return true; }
+    if (e.key === 'r' || e.key === 'R') { window.__rpLoopToggle(); return true; }
     if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && track) { seekClip(pos() + (e.key === 'ArrowRight' ? 5 : -5)); return true; }
     if (e.key === 'p' || e.key === 'P') { togglePower(); return true; }
     if (e.key === 'd' || e.key === 'D') return setView('default');
@@ -1438,7 +1443,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     } else if (p && !track && defBuf) vt += dt * st.rpm / 33.333;
     if (st.mode === 'play') {
       st.r = R0 - (R0 - R1) * Math.min(1, pos() / dur());
-      if (!track && vt >= FAKE) { st.mode = 'return'; st.on = false; render(); }
+      if (!track && vt >= FAKE) { if (loopOn) { vt = 0; if (defOn) { defStop(); defStart(0); } } else { st.mode = 'return'; st.on = false; render(); } }
     }
     arm.rotation.y = -st.a; lift.position.y = st.lift * TS;
     // music follows the needle
@@ -1499,7 +1504,7 @@ body.rp-focus .ui, body.rp-focus #rp-ui { display:none !important; }
 #rp-toast.on { opacity:1; }
 #rp-dock button { display:flex; align-items:center; gap:7px; height:30px; padding:0 12px; border:1px solid var(--line); border-radius:15px; background:var(--panel); color:var(--dim); font:11px ui-monospace,"SF Mono",Menlo,Consolas,monospace; cursor:pointer; backdrop-filter:blur(8px); }
 #rp-dock button:hover { color:var(--ink); border-color:var(--accent); }
-#rp-dock #rp-play.on { color:var(--ink); border-color:var(--accent); }
+#rp-dock #rp-play.on, #rp-dock #rp-loop.on { color:var(--ink); border-color:var(--accent); }
 #rp-dock svg { width:14px; height:14px; stroke:currentColor; fill:none; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
 body.rp-focus #rp-dock button { opacity:.35; } body.rp-focus #rp-dock button:hover { opacity:1; }
 #rp-help-ov { position:fixed; inset:0; z-index:80; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(10,11,12,.34); backdrop-filter:blur(10px) saturate(.9); -webkit-backdrop-filter:blur(10px) saturate(.9); animation:rpfade .18s ease; }
@@ -1539,7 +1544,11 @@ body.rp-focus #rp-now { display:block; }
     const dock = document.createElement('div'); dock.id = 'rp-dock'; const lyr = document.createElement('button'); lyr.id = 'rp-lyr'; lyr.type = 'button'; lyr.title = 'Lyrics view (V)';
     lyr.innerHTML = '<svg viewBox="0 0 16 16"><path d="M6 11.2V3.4l7-1.6v7.8M6 11.2a1.8 1.8 0 1 1-1.8-1.8A1.8 1.8 0 0 1 6 11.2zm7-1.6a1.8 1.8 0 1 1-1.8-1.8A1.8 1.8 0 0 1 13 9.6z"/></svg>Lyrics';
     lyr.addEventListener('click', () => { if (window.__rpNP) window.__rpNP(true); lyr.blur(); });
-    dock.append(play, lyr, help, eye);
+    const loop = document.createElement('button'); loop.id = 'rp-loop'; loop.type = 'button'; loop.title = 'Play the song again when it ends (R)';
+    loop.innerHTML = '<svg viewBox=\"0 0 16 16\"><path d=\"M2.5 7.2V6.4A2.9 2.9 0 0 1 5.4 3.5h7.1L10.700 1.700M13.500 8.800v.8a2.900 2.900 0 0 1-2.900 2.900H3.500l1.800 1.800\"/></svg>Loop';
+    loop.classList.toggle('on', !!(window.__rpLoopGet && window.__rpLoopGet()));
+    loop.addEventListener('click', () => { if (window.__rpLoopToggle) window.__rpLoopToggle(); loop.blur(); }); window.__rpLoopUI = on => loop.classList.toggle('on', !!on);
+    dock.append(play, lyr, loop, help, eye);
     const now = document.createElement('div'); now.id = 'rp-now'; now.innerHTML = '<b></b><span></span><i><u></u></i>';
     const toastEl = document.createElement('div'); toastEl.id = 'rp-toast'; toastEl.setAttribute('role', 'status'); toastEl.setAttribute('aria-live', 'polite'); let toastT = 0;
     window.__rpToast = (m, ms = 4200) => { toastEl.textContent = m; toastEl.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.remove('on'), ms); };
@@ -1572,6 +1581,7 @@ body.rp-focus #rp-now { display:block; }
         <span>Lyrics view: rotating disc in the middle, lyrics all around it (<kbd>L</kbd> switches the layout)</span><em><kbd>V</kbd></em>
         <span>Lyrics a little off? Click the line you are hearing (or use the arrow keys); it is remembered for that song</span><em><kbd>↑</kbd> <kbd>↓</kbd></em>
         <span>Move through the clip: drag the timeline (both views), or press ← →</span><em><kbd>←</kbd> <kbd>→</kbd></em>
+        <span>Loop: play the song again as soon as it ends (also the Loop button in both views)</span><em><kbd>R</kbd></em>
         <span>Power saver: sharper edges and resolution are traded for less heat and battery use. It draws at 30 frames a second instead of 60, at lower resolution, with softer edge smoothing (phones and low-power computers start in it)</span><em><kbd>P</kbd></em>
         <span>Hide every control, leaving just the player and the music</span><em><kbd>H</kbd></em>
         <span>Light / dark theme</span><em><kbd>T</kbd></em>
@@ -1858,6 +1868,7 @@ body.rp-focus #rp-now { display:block; }
 #rp-np:not(.center) .topbtns { left:auto; right:4vw; }
 #rp-np .topbtns button { position:static; left:auto; top:auto; opacity:1; display:inline-flex; align-items:center; gap:.9vh; height:4.2vh; min-height:30px; padding:0 1.5vh; border:1px solid var(--np-btn-line); border-radius:2.1vh; background:var(--np-btn-bg); color:var(--np-btn-ink); font:500 1.45vh/1 Inter,-apple-system,system-ui,sans-serif; letter-spacing:.08em; cursor:pointer; backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); width:auto; }
 #rp-np .topbtns button:hover { background:var(--np-btn-bgh); }
+#rp-np .topbtns button.on { background:var(--np-ink); color:var(--np-bg); border-color:var(--np-ink); }
 #rp-np .topbtns kbd { font:inherit; font-size:1.1vh; letter-spacing:0; padding:.3vh .7vh; border:1px solid var(--np-btn-line); border-radius:.6vh; color:var(--np-dim); }
 #rp-np:not(.center) .meta { top:9.2vh; }
 #rp-np .sync { color:var(--np-dim); font-size:1.4vh; }
@@ -1875,6 +1886,7 @@ body.rp-focus #rp-now { display:block; }
         <button class="close" type="button" aria-label="Back to the record player" title="Back to the record player (Esc)">✕ <kbd>Esc</kbd></button>
         <button class="lay" type="button" title="Switch between disc-in-the-middle and disc-at-the-side (L)">LAYOUT <kbd>L</kbd></button>
         <button class="srch" type="button" title="Search for another song (/)">SEARCH <kbd>/</kbd></button>
+        <button class="lp" type="button" title="Play the song again when it ends (R)">LOOP <kbd>R</kbd></button>
         <button class="thm" type="button" title="Light or dark (T)" aria-label="Switch between light and dark"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg> <kbd>T</kbd></button>
       </div>
       <div class="sync" hidden><span>lyrics timing</span><button type="button" data-a="m" aria-label="Lyrics later">−</button><em>+0.0s</em><button type="button" data-a="p" aria-label="Lyrics later">+</button><button type="button" class="ch" data-a="c" title="Try the next chorus" hidden>chorus ⟳</button></div>
@@ -2086,7 +2098,7 @@ body.rp-focus #rp-now { display:block; }
       Promise.race([mine.syncP, new Promise(r => setTimeout(() => r(null), 30000))]).then(res => {
         if (track !== mine || !lyr.note) return; lyr.finding = false;
         if (lyr.user) return;                                                       // you already set it yourself
-        if (res && typeof res.off === 'number') { lyr.off = res.off; lyr.unsure = false; rewindow(true); showAdj(); setSyncLbl(res.sure ? 'in sync with the audio' : 'best match to the audio'); }
+        if (res && typeof res.off === 'number') { lyr.off = res.off; lyr.unsure = false; rewindow(true); showAdj(); setSyncLbl(res.sure ? 'best guess from the audio' : 'rough guess from the audio · use the chorus button if it is off'); }
         else setSyncLbl('estimated · the audio could not be read · click a line to correct it');
       });
     }
@@ -2191,6 +2203,7 @@ body.rp-focus #rp-now { display:block; }
       const k = (track ? track.title + '|' + track.artist : 'def') + (cur.img ? 'i' : '');
       if (k !== key) { const had = npAnim && open && !REDUCED; npAnim = false; const old = { tex, lab: nxt.lab }; key = k; setTrack(); if (had) { npSwap = { t: 0, old }; wheel.classList.remove('in'); void wheel.offsetWidth; wheel.classList.add('in'); } }
       { const show = !!lyr.finding; if (hintBar.hidden === show) hintBar.hidden = !show; wheel.style.visibility = show ? 'hidden' : ''; if (show && hintMsg.textContent !== 'Finding where the lyrics start…') hintMsg.textContent = 'Finding where the lyrics start…'; }
+      { const lo = !!(window.__rpLoopGet && window.__rpLoopGet()); if (loopB.classList.contains('on') !== lo) loopB.classList.toggle('on', lo); }
       if (lyr.note && !lyr.winDur && isFinite(au.duration) && au.duration > 1) { lyr.winDur = true; rewindow(); }          // the clip's real length is known now
       const t = pos(), d = dur(), p = Math.max(0, Math.min(1, t / d)), pn = performance.now();
       if (t !== clk.a) { clk.a = t; clk.s = pn; }                                    // the audio clock only ticks every so often: carry it forward smoothly between ticks
@@ -2228,6 +2241,7 @@ body.rp-focus #rp-now { display:block; }
     tp.addEventListener('pointerdown', e => { const b = e.target.closest('button'); if (!b || e.button !== 0) return; e.preventDefault(); tpAt = performance.now(); tpAct(b.dataset.a); });      // act on the press itself: no waiting for the click
     tp.addEventListener('click', e => { const b = e.target.closest('button'); if (!b || performance.now() - tpAt < 700) return; tpAct(b.dataset.a); });                   // keyboard activation
     tp.querySelectorAll('button').forEach(b => { b.addEventListener('pointerenter', () => fillTip(b)); b.addEventListener('focus', () => fillTip(b)); });
+    const loopB = root.querySelector('.lp'); loopB.addEventListener('click', () => { if (window.__rpLoopToggle) window.__rpLoopToggle(); loopB.blur(); });
     root.querySelector('.thm').addEventListener('click', () => { const b = document.getElementById('theme'); if (b) b.click(); });
     root.addEventListener('wheel', e => { if (!lyr.unsure || !els.length) return; e.preventDefault(); lyr.browse = Math.max(0, Math.min(els.length - 1, (lyr.browse || 0) + e.deltaY / 110)); }, { passive: false });
     root.querySelector('.srch').addEventListener('click', () => { if (window.__rpSearch) window.__rpSearch(); });
@@ -2278,7 +2292,7 @@ body.rp-focus #rp-now { display:block; }
   return { group: g0, key, click, tick, readout,
     stop: () => { st.on = false; if (st.mode !== 'rest') st.mode = 'return'; render(); },
     demo: () => { if (!busy() && !st.on) startStop(); },
-    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
+    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['Loop the song', 'R', () => window.__rpLoopToggle()], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
     view: { target: W(110, 130, 22), dist: VIEW_DIST },
     info: '<h2>Record player</h2><p>Type any song or artist in the search bar and pick a result: the platter stops, the old record lifts off and flies away, the album sleeve pops out of the crate of records, the new record slides out of it and is lowered onto the spindle, then the platter spins up, the arm cues itself and the music plays. With no song chosen the blank record plays a built-in lo-fi loop. Songs play as real 30-second previews, and the arm tracks across the groove as it plays. Drag the record to spin or scratch it, drag the pitch slider or the volume knob, or drag the tonearm and drop it anywhere on the record to play from there. 33 / 45 change the speed. H hides every control and leaves just the player and the music. Needs an internet connection for search and audio.</p>',
     hint: '' };

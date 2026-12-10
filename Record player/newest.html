@@ -1333,7 +1333,6 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     if (e.key === 'h' || e.key === 'H') { setFocus(!document.body.classList.contains('rp-focus')); return true; }
     if (e.key === 'v' || e.key === 'V') { NP.toggle(); return true; }
     if (e.key === 'r' || e.key === 'R') { window.__rpLoopToggle(); return true; }
-    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && track) { seekClip(pos() + (e.key === 'ArrowRight' ? 5 : -5)); return true; }
     if (e.key === 'p' || e.key === 'P') { togglePower(); return true; }
     if (e.key === 'd' || e.key === 'D') return setView('default');
     if (e.key === 'o' || e.key === 'O') return setView('top');
@@ -1465,7 +1464,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     slider.position.z = st.pitch / 8 * SLHALF * TS;
     haze.uniforms.opacity.value += ((p ? 0.12 : 0) - haze.uniforms.opacity.value) * Math.min(1, dt * 3);
     if ((tick.n = (tick.n || 0) + 1) % 10 === 0) readout();
-    stepCam(dt); stepInset(); if (NP.open) NP.frame(now, dt); SEEK.update(); tickFlashes(now);
+    stepCam(dt); stepInset(); if (NP.open) NP.frame(now, dt); tickFlashes(now);
   }
 
   // ── search bar (iTunes catalog: 30-second previews with cover art) ──
@@ -1580,9 +1579,8 @@ body.rp-focus #rp-now { display:block; }
         <span>Camera views: default, top, front</span><em><kbd>D</kbd> <kbd>O</kbd> <kbd>F</kbd></em>
         <span>Lyrics view: rotating disc in the middle, lyrics all around it (<kbd>L</kbd> switches the layout)</span><em><kbd>V</kbd></em>
         <span>Lyrics a little off? Click the line you are hearing (or use the arrow keys); it is remembered for that song</span><em><kbd>↑</kbd> <kbd>↓</kbd></em>
-        <span>Move through the clip: drag the timeline (both views), or press ← →</span><em><kbd>←</kbd> <kbd>→</kbd></em>
         <span>Loop: play the song again as soon as it ends (also the Loop button in both views)</span><em><kbd>R</kbd></em>
-        <span>Lyric sync: the page asks a recognition service (AudD) where the preview starts in the song, once per song, and remembers it. Side panel: add your own free key</span><em></em>
+        <span>Lyrics start where the stores cut the preview: 30 seconds into the song. The chorus button and the − / + buttons move them if a song is cut elsewhere (your choice is remembered)</span><em></em>
         <span>Power saver: sharper edges and resolution are traded for less heat and battery use. It draws at 30 frames a second instead of 60, at lower resolution, with softer edge smoothing (phones and low-power computers start in it)</span><em><kbd>P</kbd></em>
         <span>Hide every control, leaving just the player and the music</span><em><kbd>H</kbd></em>
         <span>Light / dark theme</span><em><kbd>T</kbd></em>
@@ -2026,18 +2024,18 @@ body.rp-focus #rp-now { display:block; }
       } catch (err) { return null; }
     }
     // ── asking a music-recognition service (AudD) where in the song this very preview starts: real data, not a guess from loudness ──
-    const auddToken = () => { try { return (localStorage.getItem('rp-audd') || '').trim() || 'test'; } catch (e) { return 'test'; } };      // the shared test token (10 songs a day) unless you add your own free key
-    const auddOn = () => { try { return localStorage.getItem('rp-audd-on') !== '0'; } catch (e) { return true; } };
+    const startRule = dur => (dur && dur < 60 ? 0 : 30);                           // the stores' usual rule: the 30-second preview starts 30 seconds into the song
+    const mmss = x => Math.floor(x / 60) + ':' + String(Math.floor(x % 60)).padStart(2, '0');
+    const auddToken = () => 'test';                                                  // the shared test token of the service (a few songs a day: more than that is simply not looked up)
     const wordsOf = x => new Set(String(x || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean));
     const jac = (a, b) => { if (!a.size || !b.size) return 0; let n = 0; a.forEach(x => { if (b.has(x)) n++; }); return n / (a.size + b.size - n); };
-    function auddLimit() { const d = new Date().toDateString(); try { if (localStorage.getItem('rp-audd-told') === d) return; localStorage.setItem('rp-audd-told', d); } catch (e) {} toast('Today\u2019s free lyric-sync allowance is used up. Add your own free key (side panel \u2192 Lyric sync key) to keep syncing new songs.', 9000); }
     async function auddLookup(t) {                                                   // → { off: seconds into the song where the preview starts } or null
-      if (!auddOn() || !t.src || !/^https?:/.test(t.src)) return null;
+      if (!t.src || !/^https?:/.test(t.src)) return null;
       const tok = auddToken(), api = 'https://api.audd.io/?' + new URLSearchParams({ url: t.src, api_token: tok }).toString(); let j = null;
       const get = async u => { const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, tm = ctl ? setTimeout(() => ctl.abort(), 12000) : 0; try { const r = await fetch(u, ctl ? { signal: ctl.signal } : undefined); return await r.json(); } finally { clearTimeout(tm); } };
       try { j = await get(api); } catch (e1) { if (tok === 'test') { try { j = await get('https://api.allorigins.win/raw?url=' + encodeURIComponent(api)); } catch (e2) {} } }          // only the shared test token may pass through a public relay: your own key never does
       if (!j) return null;
-      if (j.status === 'error') { if (/901|limit|token/i.test(JSON.stringify(j.error || ''))) auddLimit(); return null; }
+      if (j.status === 'error') return null;
       const r = j.result; if (!r || !r.timecode) return null;
       if (jac(wordsOf(r.title), wordsOf(t.title)) < 0.35) return null;               // it recognised a different song: its position cannot be trusted
       const p = String(r.timecode).split(':').map(Number); if (p.length < 2 || p.length > 3 || p.some(x => !isFinite(x))) return null;
@@ -2046,15 +2044,13 @@ body.rp-focus #rp-now { display:block; }
     const posKey = (t, dur) => 'rp-pos:' + (t.title + '|' + t.artist).toLowerCase() + ':' + Math.round(dur || 0);
     const readPos = (t, dur) => { try { const v = JSON.parse(localStorage.getItem(posKey(t, dur)) || 'null'); return v && typeof v.off === 'number' ? { off: v.off, sure: true, via: 'remembered' } : null; } catch (e) { return null; } };
     const savePos = (t, dur, r) => { if (r && r.via === 'audd') { try { localStorage.setItem(posKey(t, dur), JSON.stringify({ off: r.off })); } catch (e) {} } };
-    async function locate(t, synced, dur) {
-      const e = autoSync(t, synced, dur).catch(() => null);                            // the audio analysis runs alongside: it is the fallback, and it lets us fine-tune the service's answer
-      const a = await auddLookup(t); if (!a) return e;
-      let off = a.off; await Promise.race([e, new Promise(r => setTimeout(r, 6000))]);
-      const sc = t._score; if (sc) { const base = sc(off); let bo = off, bv = base; for (let o = Math.max(0, off - 1.2); o <= off + 1.2; o += 0.05) { const v = sc(o); if (v > bv) { bv = v; bo = o; } } if (bv >= 0.6 && bv > base + 0.3) off = bo - 0.07; }          // the service is exact to about a second: the sound fine-tunes it within that
-      return { off: Math.max(0, off), sure: true, via: 'audd' };
+    async function locate(t, synced, dur) {                                          // refine the rule in the background: a real answer from the service, else the sound within about a second
+      const e = autoSync(t, synced, dur).catch(() => null);                            // reads the clip (when the browser allows) so its sound can fine-tune the position
+      const a = await auddLookup(t); let off = a ? a.off : startRule(dur);
+      await Promise.race([e, new Promise(r => setTimeout(r, 6000))]);
+      const sc = t._score; if (sc) { const base = sc(off); let bo = off, bv = base; for (let o = Math.max(0, off - 1.2); o <= off + 1.2; o += 0.05) { const v = sc(o); if (v > bv) { bv = v; bo = o; } } if (bv >= 0.6 && bv > base + 0.3) off = bo - 0.07; }
+      return { off: Math.max(0, off), sure: !!a, via: a ? 'audd' : 'rule' };
     }
-    window.__rpAuddKey = () => { let cur = ''; try { cur = localStorage.getItem('rp-audd') || ''; } catch (e) {} const v = window.prompt('Paste your free AudD token (from dashboard.audd.io). Leave it empty to use the shared test token (10 songs a day).', cur); if (v === null) return; try { localStorage.setItem('rp-audd', v.trim()); } catch (e) {} toast(v.trim() ? 'Your sync key is saved.' : 'Using the shared test token again.', 4000); };
-    window.__rpAuddToggle = () => { const on = auddOn(); try { localStorage.setItem('rp-audd-on', on ? '0' : '1'); } catch (e) {} toast(on ? 'Lyric sync lookup is OFF: lyrics use the audio analysis only.' : 'Lyric sync lookup is ON.', 4000); };
     const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (!t.syncP) t.syncP = t.lyricsP.then(res => { if (!res || !res.synced || !res.synced.length) return null; const c = readPos(t, res.dur); if (c) return c; return locate(t, res.synced, res.dur).then(r => { savePos(t, res.dur, r); return r; }); }); };
     window.__rpPrep = prep;
 
@@ -2118,10 +2114,11 @@ body.rp-focus #rp-now { display:block; }
       if (!t) { lyr = defaultLyrics(); build(lyr); return; }
       lyr = { lines: [{ label: '', words: [{ text: 'finding', t0: 0, grp: 0 }, { text: 'lyrics…', t0: 1, grp: 0 }], t0: 0, t1: 60 }], off: 0, note: false }; build(lyr);
       const mine = t; prep(mine); setSyncLbl('finding the timing…');
-      mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; lyr.unsure = false; lyr.finding = !!lyr.note && loadSync(mine) == null; lyr.syncState = 'pending'; const saved = loadSync(mine);
+      mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; lyr.unsure = false; lyr.finding = false; lyr.syncState = 'pending'; const saved = loadSync(mine);
         if (saved != null && (lyr.note || lyr.approx)) { lyr.off = saved; lyr.user = true; rewindow(true); showAdj(); setSyncLbl('your timing'); return; }
+        if (lyr.note) { lyr.off = startRule(res.dur); if (lyr.cands && lyr.cands.length) { let bk = 0; lyr.cands.forEach((c, k) => { if (Math.abs(c - lyr.off) < Math.abs(lyr.cands[bk] - lyr.off)) bk = k; }); lyr.ci = bk; } }          // lyrics start where the preview starts: at once, nothing to wait for
         rewindow(true); showAdj();
-        setSyncLbl(lyr.note ? 'listening to the clip to find its place in the song…' : lyr.approx ? 'timing is approximate · click the line you hear' : '');
+        setSyncLbl(lyr.note ? 'clip starts at ' + mmss(lyr.off) + ' · where the stores normally cut previews' : lyr.approx ? 'timing is approximate · click the line you hear' : '');
         afterSync(mine); });
     }
     function afterSync(mine) {                                                       // when the audio analysis finishes, follow its answer
@@ -2129,7 +2126,7 @@ body.rp-focus #rp-now { display:block; }
       Promise.race([mine.syncP, new Promise(r => setTimeout(() => r(null), 22000))]).then(res => {
         if (track !== mine || !lyr.note) return; lyr.finding = false;
         if (lyr.user) return;                                                       // you already set it yourself
-        if (res && typeof res.off === 'number') { lyr.off = res.off; lyr.unsure = false; rewindow(true); showAdj(); setSyncLbl(res.via === 'remembered' ? 'in sync · remembered from last time' : res.via === 'audd' ? 'in sync · position found by the sync service' : res.sure ? 'best guess from the audio' : 'rough guess from the audio · use the chorus button if it is off'); }
+        if (res && typeof res.off === 'number') { lyr.off = res.off; lyr.unsure = false; rewindow(true); showAdj(); setSyncLbl(res.via === 'remembered' ? 'in sync · remembered from last time' : res.via === 'audd' ? 'in sync · position found by the sync service' : 'clip starts at ' + mmss(res.off) + ' · where the stores normally cut previews'); }
         else setSyncLbl('estimated · the audio could not be read · click a line to correct it');
       });
     }
@@ -2289,41 +2286,12 @@ body.rp-focus #rp-now { display:block; }
     return { frame, toggle, root, moving: () => open && !npStill, get open() { return open; } };
   })();
 
-  // ── the timeline of the clip: drag it to change where the music plays, in both views ──
-  const SEEK = (() => {
-    const css = document.createElement('style');
-    css.textContent = `
-#rp-seek { position:fixed; z-index:7; left:50%; bottom:58px; transform:translateX(-50%); width:min(520px,66vw); display:flex; align-items:center; gap:10px; padding:5px 14px; border:1px solid var(--line); border-radius:14px; background:var(--panel); backdrop-filter:blur(8px); font:11px ui-monospace,"SF Mono",Menlo,Consolas,monospace; color:var(--dim); font-variant-numeric:tabular-nums; }
-#rp-seek[hidden], #rp-np .seek[hidden] { display:none; } body.rp-focus #rp-seek { display:none; }
-#rp-seek input[type=range], #rp-np .seek input[type=range] { flex:1; height:18px; margin:0; cursor:pointer; accent-color:var(--accent,#ff9a3c); }
-#rp-np .seek { position:absolute; left:50%; bottom:10.4vh; transform:translateX(-50%); width:min(46vw,560px); display:flex; align-items:center; gap:1.2vh; font-size:1.4vh; color:var(--np-dim); font-variant-numeric:tabular-nums; z-index:2; }`;
-    document.head.appendChild(css);
-    const mkBar = (cls, id) => { const b = document.createElement('div'); if (id) b.id = id; b.className = cls; b.hidden = true; b.innerHTML = '<span class="a">0:00</span><input type="range" min="0" max="1000" value="0" aria-label="Position in the clip"><span class="b">0:00</span>'; return b; };
-    const main = mkBar('', 'rp-seek'); document.body.appendChild(main);
-    const nroot = document.getElementById('rp-np'), inp = mkBar('seek'); if (nroot) nroot.appendChild(inp);
-    const f = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-    const bars = [main, inp].map(el => ({ el, a: el.querySelector('.a'), r: el.querySelector('input'), b: el.querySelector('.b'), drag: false, la: '', lb: '' }));
-    bars.forEach(x => {
-      x.r.addEventListener('pointerdown', () => { x.drag = true; });
-      x.r.addEventListener('input', () => { x.drag = true; if (isFinite(au.duration)) x.a.textContent = f(+x.r.value / 1000 * au.duration); });
-      x.r.addEventListener('change', () => { if (isFinite(au.duration)) seekClip(+x.r.value / 1000 * au.duration); x.drag = false; });
-      x.r.addEventListener('pointerup', () => { setTimeout(() => { x.drag = false; }, 50); });
-    });
-    function update() {
-      const on = !!(track && isFinite(au.duration) && au.duration > 1), d = au.duration;
-      bars.forEach((x, i) => { const show = on && (i === 0 ? !NP.open : NP.open); if (x.el.hidden === show) x.el.hidden = !show; if (!show) return;
-        if (!x.drag) { const p = pos(); x.r.value = String(Math.round(Math.max(0, Math.min(1, p / d)) * 1000)); const ta = f(p); if (ta !== x.la) { x.la = ta; x.a.textContent = ta; } }
-        const tb = f(d); if (tb !== x.lb) { x.lb = tb; x.b.textContent = tb; } });
-    }
-    return { update };
-  })();
-
   themeHooks.push(t => { vinylMat.uniforms.uDark.value = 1; crateMat.color.set(t === 'light' ? 0xb27a47 : 0x5a3e29); pilotMat.color.set(t === 'light' ? 0x6a6f76 : 0x2b2e30); ledMats.forEach(m => m.color.set(t === 'light' ? 0x6a6f76 : 0x2b2e30)); rimMat.color.set(t === 'light' ? 0xd3d7db : 0x9ba0a5); drawLabel(cur); drawLabel(nxt); drawSleeve(cs); crate.forEach(drawSleeve); render(); });
   drawLabel(cur); drawLabel(nxt); drawSleeve(cs); crate.forEach(drawSleeve); layout(); render();
   return { group: g0, key, click, tick, readout,
     stop: () => { st.on = false; if (st.mode !== 'rest') st.mode = 'return'; render(); },
     demo: () => { if (!busy() && !st.on) startStop(); },
-    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['Loop the song', 'R', () => window.__rpLoopToggle()], ['Lyric sync key (AudD)', '', () => window.__rpAuddKey()], ['Lyric sync lookup on / off', '', () => window.__rpAuddToggle()], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
+    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['Loop the song', 'R', () => window.__rpLoopToggle()], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
     view: { target: W(110, 130, 22), dist: VIEW_DIST },
     info: '<h2>Record player</h2><p>Type any song or artist in the search bar and pick a result: the platter stops, the old record lifts off and flies away, the album sleeve pops out of the crate of records, the new record slides out of it and is lowered onto the spindle, then the platter spins up, the arm cues itself and the music plays. With no song chosen the blank record plays a built-in lo-fi loop. Songs play as real 30-second previews, and the arm tracks across the groove as it plays. Drag the record to spin or scratch it, drag the pitch slider or the volume knob, or drag the tonearm and drop it anywhere on the record to play from there. 33 / 45 change the speed. H hides every control and leaves just the player and the music. Needs an internet connection for search and audio.</p>',
     hint: '' };

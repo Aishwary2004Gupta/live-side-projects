@@ -1582,6 +1582,7 @@ body.rp-focus #rp-now { display:block; }
         <span>Lyrics a little off? Click the line you are hearing (or use the arrow keys); it is remembered for that song</span><em><kbd>↑</kbd> <kbd>↓</kbd></em>
         <span>Move through the clip: drag the timeline (both views), or press ← →</span><em><kbd>←</kbd> <kbd>→</kbd></em>
         <span>Loop: play the song again as soon as it ends (also the Loop button in both views)</span><em><kbd>R</kbd></em>
+        <span>Lyric sync: the page asks a recognition service (AudD) where the preview starts in the song, once per song, and remembers it. Side panel: add your own free key</span><em></em>
         <span>Power saver: sharper edges and resolution are traded for less heat and battery use. It draws at 30 frames a second instead of 60, at lower resolution, with softer edge smoothing (phones and low-power computers start in it)</span><em><kbd>P</kbd></em>
         <span>Hide every control, leaving just the player and the music</span><em><kbd>H</kbd></em>
         <span>Light / dark theme</span><em><kbd>T</kbd></em>
@@ -2010,7 +2011,7 @@ body.rp-focus #rp-now { display:block; }
             const c = Math.round(u / 0.01); let m = 0; for (let k = -12; k <= 12; k++) { const v = nov[c + k] || 0; if (v > m) m = v; } on += (m - mean) / sd; cnt++;
             const sing = Math.min(nx - u, 6) - 0.5, a1 = avg(u + 0.2, u + Math.max(0.5, sing)), g1 = nx - u > 7 ? avg(u + 6.4, nx - 0.2) : null; if (a1 != null) { act += a1 - (g1 == null ? 0 : g1 * 0.5); ac++; } });
           return cnt >= 2 ? (on + 0.8 * act) / Math.sqrt(cnt) : -9; };                 // total evidence: a window that explains more of the clip wins
-        const scores = []; for (let off = 0; off <= maxOff; off += 0.1) scores.push(score(off));
+        t._score = score; t._maxOff = maxOff; const scores = []; for (let off = 0; off <= maxOff; off += 0.1) scores.push(score(off));
         let bi = 0; scores.forEach((v, i) => { if (v > scores[bi]) bi = i; }); const sorted = scores.slice().sort((p, q) => p - q), med = sorted[Math.floor(sorted.length / 2)];
         let cOff = null, cBest = -9; chorusBlocks(synced).forEach(b => { for (let off = Math.max(0, b.t - 10); off <= Math.min(maxOff, b.t + 3); off += 0.1) { const v = score(off) + 0.4 - 0.01 * Math.abs(b.t - (songDur || 0) * 0.42); if (v > cBest) { cBest = v; cOff = off; } } });
         if (scores[bi] <= -9) return null;                                          // no stretch of the song holds enough lines to compare: nothing to go on
@@ -2024,7 +2025,37 @@ body.rp-focus #rp-now { display:block; }
         return { off: Math.max(0, best - 0.07), sure };
       } catch (err) { return null; }
     }
-    const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (!t.syncP) t.syncP = t.lyricsP.then(res => res && res.synced && res.synced.length ? autoSync(t, res.synced, res.dur) : null); };
+    // ── asking a music-recognition service (AudD) where in the song this very preview starts: real data, not a guess from loudness ──
+    const auddToken = () => { try { return (localStorage.getItem('rp-audd') || '').trim() || 'test'; } catch (e) { return 'test'; } };      // the shared test token (10 songs a day) unless you add your own free key
+    const auddOn = () => { try { return localStorage.getItem('rp-audd-on') !== '0'; } catch (e) { return true; } };
+    const wordsOf = x => new Set(String(x || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean));
+    const jac = (a, b) => { if (!a.size || !b.size) return 0; let n = 0; a.forEach(x => { if (b.has(x)) n++; }); return n / (a.size + b.size - n); };
+    function auddLimit() { const d = new Date().toDateString(); try { if (localStorage.getItem('rp-audd-told') === d) return; localStorage.setItem('rp-audd-told', d); } catch (e) {} toast('Today\u2019s free lyric-sync allowance is used up. Add your own free key (side panel \u2192 Lyric sync key) to keep syncing new songs.', 9000); }
+    async function auddLookup(t) {                                                   // → { off: seconds into the song where the preview starts } or null
+      if (!auddOn() || !t.src || !/^https?:/.test(t.src)) return null;
+      const tok = auddToken(), api = 'https://api.audd.io/?' + new URLSearchParams({ url: t.src, api_token: tok }).toString(); let j = null;
+      const get = async u => { const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, tm = ctl ? setTimeout(() => ctl.abort(), 12000) : 0; try { const r = await fetch(u, ctl ? { signal: ctl.signal } : undefined); return await r.json(); } finally { clearTimeout(tm); } };
+      try { j = await get(api); } catch (e1) { if (tok === 'test') { try { j = await get('https://api.allorigins.win/raw?url=' + encodeURIComponent(api)); } catch (e2) {} } }          // only the shared test token may pass through a public relay: your own key never does
+      if (!j) return null;
+      if (j.status === 'error') { if (/901|limit|token/i.test(JSON.stringify(j.error || ''))) auddLimit(); return null; }
+      const r = j.result; if (!r || !r.timecode) return null;
+      if (jac(wordsOf(r.title), wordsOf(t.title)) < 0.35) return null;               // it recognised a different song: its position cannot be trusted
+      const p = String(r.timecode).split(':').map(Number); if (p.length < 2 || p.length > 3 || p.some(x => !isFinite(x))) return null;
+      return { off: p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1] };
+    }
+    const posKey = (t, dur) => 'rp-pos:' + (t.title + '|' + t.artist).toLowerCase() + ':' + Math.round(dur || 0);
+    const readPos = (t, dur) => { try { const v = JSON.parse(localStorage.getItem(posKey(t, dur)) || 'null'); return v && typeof v.off === 'number' ? { off: v.off, sure: true, via: 'remembered' } : null; } catch (e) { return null; } };
+    const savePos = (t, dur, r) => { if (r && r.via === 'audd') { try { localStorage.setItem(posKey(t, dur), JSON.stringify({ off: r.off })); } catch (e) {} } };
+    async function locate(t, synced, dur) {
+      const e = autoSync(t, synced, dur).catch(() => null);                            // the audio analysis runs alongside: it is the fallback, and it lets us fine-tune the service's answer
+      const a = await auddLookup(t); if (!a) return e;
+      let off = a.off; await Promise.race([e, new Promise(r => setTimeout(r, 6000))]);
+      const sc = t._score; if (sc) { const base = sc(off); let bo = off, bv = base; for (let o = Math.max(0, off - 1.2); o <= off + 1.2; o += 0.05) { const v = sc(o); if (v > bv) { bv = v; bo = o; } } if (bv >= 0.6 && bv > base + 0.3) off = bo - 0.07; }          // the service is exact to about a second: the sound fine-tunes it within that
+      return { off: Math.max(0, off), sure: true, via: 'audd' };
+    }
+    window.__rpAuddKey = () => { let cur = ''; try { cur = localStorage.getItem('rp-audd') || ''; } catch (e) {} const v = window.prompt('Paste your free AudD token (from dashboard.audd.io). Leave it empty to use the shared test token (10 songs a day).', cur); if (v === null) return; try { localStorage.setItem('rp-audd', v.trim()); } catch (e) {} toast(v.trim() ? 'Your sync key is saved.' : 'Using the shared test token again.', 4000); };
+    window.__rpAuddToggle = () => { const on = auddOn(); try { localStorage.setItem('rp-audd-on', on ? '0' : '1'); } catch (e) {} toast(on ? 'Lyric sync lookup is OFF: lyrics use the audio analysis only.' : 'Lyric sync lookup is ON.', 4000); };
+    const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (!t.syncP) t.syncP = t.lyricsP.then(res => { if (!res || !res.synced || !res.synced.length) return null; const c = readPos(t, res.dur); if (c) return c; return locate(t, res.synced, res.dur).then(r => { savePos(t, res.dur, r); return r; }); }); };
     window.__rpPrep = prep;
 
     let palRGB = [[143, 134, 255]];
@@ -2095,10 +2126,10 @@ body.rp-focus #rp-now { display:block; }
     }
     function afterSync(mine) {                                                       // when the audio analysis finishes, follow its answer
       if (!mine.syncP) { lyr.finding = false; return; }
-      Promise.race([mine.syncP, new Promise(r => setTimeout(() => r(null), 30000))]).then(res => {
+      Promise.race([mine.syncP, new Promise(r => setTimeout(() => r(null), 22000))]).then(res => {
         if (track !== mine || !lyr.note) return; lyr.finding = false;
         if (lyr.user) return;                                                       // you already set it yourself
-        if (res && typeof res.off === 'number') { lyr.off = res.off; lyr.unsure = false; rewindow(true); showAdj(); setSyncLbl(res.sure ? 'best guess from the audio' : 'rough guess from the audio · use the chorus button if it is off'); }
+        if (res && typeof res.off === 'number') { lyr.off = res.off; lyr.unsure = false; rewindow(true); showAdj(); setSyncLbl(res.via === 'remembered' ? 'in sync · remembered from last time' : res.via === 'audd' ? 'in sync · position found by the sync service' : res.sure ? 'best guess from the audio' : 'rough guess from the audio · use the chorus button if it is off'); }
         else setSyncLbl('estimated · the audio could not be read · click a line to correct it');
       });
     }
@@ -2292,7 +2323,7 @@ body.rp-focus #rp-now { display:block; }
   return { group: g0, key, click, tick, readout,
     stop: () => { st.on = false; if (st.mode !== 'rest') st.mode = 'return'; render(); },
     demo: () => { if (!busy() && !st.on) startStop(); },
-    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['Loop the song', 'R', () => window.__rpLoopToggle()], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
+    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['Loop the song', 'R', () => window.__rpLoopToggle()], ['Lyric sync key (AudD)', '', () => window.__rpAuddKey()], ['Lyric sync lookup on / off', '', () => window.__rpAuddToggle()], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
     view: { target: W(110, 130, 22), dist: VIEW_DIST },
     info: '<h2>Record player</h2><p>Type any song or artist in the search bar and pick a result: the platter stops, the old record lifts off and flies away, the album sleeve pops out of the crate of records, the new record slides out of it and is lowered onto the spindle, then the platter spins up, the arm cues itself and the music plays. With no song chosen the blank record plays a built-in lo-fi loop. Songs play as real 30-second previews, and the arm tracks across the groove as it plays. Drag the record to spin or scratch it, drag the pitch slider or the volume knob, or drag the tonearm and drop it anywhere on the record to play from there. 33 / 45 change the speed. H hides every control and leaves just the player and the music. Needs an internet connection for search and audio.</p>',
     hint: '' };

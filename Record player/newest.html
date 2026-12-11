@@ -1580,7 +1580,7 @@ body.rp-focus #rp-now { display:block; }
         <span>Lyrics view: rotating disc in the middle, lyrics all around it (<kbd>L</kbd> switches the layout)</span><em><kbd>V</kbd></em>
         <span>Lyrics a little off? Click the line you are hearing (or use the arrow keys); it is remembered for that song</span><em><kbd>↑</kbd> <kbd>↓</kbd></em>
         <span>Loop: play the song again as soon as it ends (also the Loop button in both views)</span><em><kbd>R</kbd></em>
-        <span>Lyrics start where the stores cut the preview: 30 seconds into the song. The chorus button and the − / + buttons move them if a song is cut elsewhere (your choice is remembered)</span><em></em>
+        <span>Lyrics start where the preview starts in the song: Apple previews begin 30 seconds in, Deezer previews about the middle. The chorus button and the − / + buttons move them if a song was cut elsewhere (your choice is remembered)</span><em></em>
         <span>Power saver: sharper edges and resolution are traded for less heat and battery use. It draws at 30 frames a second instead of 60, at lower resolution, with softer edge smoothing (phones and low-power computers start in it)</span><em><kbd>P</kbd></em>
         <span>Hide every control, leaving just the player and the music</span><em><kbd>H</kbd></em>
         <span>Light / dark theme</span><em><kbd>T</kbd></em>
@@ -2024,7 +2024,9 @@ body.rp-focus #rp-now { display:block; }
       } catch (err) { return null; }
     }
     // ── asking a music-recognition service (AudD) where in the song this very preview starts: real data, not a guess from loudness ──
-    const startRule = dur => (dur && dur < 60 ? 0 : 30);                           // the stores' usual rule: the 30-second preview starts 30 seconds into the song
+    const isDeezer = src => /dzcdn|deezer/i.test(src || '');
+    const startRule = (dur, src) => (isDeezer(src) ? (dur ? dur / 2 : 30) : (dur && dur < 60 ? 0 : 30));          // where the preview starts in the song: Apple cuts it 30 seconds in; Deezer's clips start about the middle of the song
+    const ruleLabel = (off, src) => (isDeezer(src) ? 'clip starts near ' + mmss(off) + ' · about the middle of the song, where Deezer cuts previews (an estimate)' : 'clip starts at ' + mmss(off) + ' · where Apple cuts previews');
     const mmss = x => Math.floor(x / 60) + ':' + String(Math.floor(x % 60)).padStart(2, '0');
     const auddToken = () => 'test';                                                  // the shared test token of the service (a few songs a day: more than that is simply not looked up)
     const wordsOf = x => new Set(String(x || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean));
@@ -2046,7 +2048,7 @@ body.rp-focus #rp-now { display:block; }
     const savePos = (t, dur, r) => { if (r && r.via === 'audd') { try { localStorage.setItem(posKey(t, dur), JSON.stringify({ off: r.off })); } catch (e) {} } };
     async function locate(t, synced, dur) {                                          // refine the rule in the background: a real answer from the service, else the sound within about a second
       const e = autoSync(t, synced, dur).catch(() => null);                            // reads the clip (when the browser allows) so its sound can fine-tune the position
-      const a = await auddLookup(t); let off = a ? a.off : startRule(dur);
+      const a = await auddLookup(t); let off = a ? a.off : startRule(t.ms ? t.ms / 1000 : dur, t.src);
       await Promise.race([e, new Promise(r => setTimeout(r, 6000))]);
       const sc = t._score; if (sc) { const base = sc(off); let bo = off, bv = base; for (let o = Math.max(0, off - 1.2); o <= off + 1.2; o += 0.05) { const v = sc(o); if (v > bv) { bv = v; bo = o; } } if (bv >= 0.6 && bv > base + 0.3) off = bo - 0.07; }
       return { off: Math.max(0, off), sure: !!a, via: a ? 'audd' : 'rule' };
@@ -2116,9 +2118,9 @@ body.rp-focus #rp-now { display:block; }
       const mine = t; prep(mine); setSyncLbl('finding the timing…');
       mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; lyr.unsure = false; lyr.finding = false; lyr.syncState = 'pending'; const saved = loadSync(mine);
         if (saved != null && (lyr.note || lyr.approx)) { lyr.off = saved; lyr.user = true; rewindow(true); showAdj(); setSyncLbl('your timing'); return; }
-        if (lyr.note) { lyr.off = startRule(res.dur); if (lyr.cands && lyr.cands.length) { let bk = 0; lyr.cands.forEach((c, k) => { if (Math.abs(c - lyr.off) < Math.abs(lyr.cands[bk] - lyr.off)) bk = k; }); lyr.ci = bk; } }          // lyrics start where the preview starts: at once, nothing to wait for
+        if (lyr.note) { lyr.off = startRule(mine.ms ? mine.ms / 1000 : res.dur, mine.src); if (lyr.cands && lyr.cands.length) { let bk = 0; lyr.cands.forEach((c, k) => { if (Math.abs(c - lyr.off) < Math.abs(lyr.cands[bk] - lyr.off)) bk = k; }); lyr.ci = bk; } }          // lyrics start where the preview starts: at once, nothing to wait for
         rewindow(true); showAdj();
-        setSyncLbl(lyr.note ? 'clip starts at ' + mmss(lyr.off) + ' · where the stores normally cut previews' : lyr.approx ? 'timing is approximate · click the line you hear' : '');
+        setSyncLbl(lyr.note ? ruleLabel(lyr.off, mine.src) : lyr.approx ? 'timing is approximate · click the line you hear' : '');
         afterSync(mine); });
     }
     function afterSync(mine) {                                                       // when the audio analysis finishes, follow its answer
@@ -2126,7 +2128,7 @@ body.rp-focus #rp-now { display:block; }
       Promise.race([mine.syncP, new Promise(r => setTimeout(() => r(null), 22000))]).then(res => {
         if (track !== mine || !lyr.note) return; lyr.finding = false;
         if (lyr.user) return;                                                       // you already set it yourself
-        if (res && typeof res.off === 'number') { lyr.off = res.off; lyr.unsure = false; rewindow(true); showAdj(); setSyncLbl(res.via === 'remembered' ? 'in sync · remembered from last time' : res.via === 'audd' ? 'in sync · position found by the sync service' : 'clip starts at ' + mmss(res.off) + ' · where the stores normally cut previews'); }
+        if (res && typeof res.off === 'number') { lyr.off = res.off; lyr.unsure = false; rewindow(true); showAdj(); setSyncLbl(res.via === 'remembered' ? 'in sync · remembered from last time' : res.via === 'audd' ? 'in sync · position found by the sync service' : ruleLabel(res.off, mine.src)); }
         else setSyncLbl('estimated · the audio could not be read · click a line to correct it');
       });
     }

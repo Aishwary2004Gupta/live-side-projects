@@ -1,1 +1,1571 @@
-pixel sort
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Botanical Pixel Sort — Luminescent Specimen</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --amber-glow: rgba(245, 166, 76, 0.85);
+      --panel-bg: rgba(10, 10, 12, 0.76);
+      --panel-border: rgba(255, 238, 214, 0.09);
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      color: #f4ece1;
+      overflow: hidden;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .serif-title {
+      font-family: 'Cormorant Garamond', Georgia, serif;
+    }
+
+    /* Stage & Canvas */
+    #stage {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 52% 40%, rgba(28, 14, 6, 0.22) 0%, rgba(0, 0, 0, 1) 62%);
+    }
+
+    #artCanvas {
+      max-height: 98vh;
+      max-width: 98vw;
+      width: auto;
+      height: 98vh;
+      aspect-ratio: 640 / 860;
+      display: block;
+      cursor: crosshair;
+      filter: contrast(1.03) saturate(1.04);
+    }
+
+    @media (max-aspect-ratio: 640/860) {
+      #artCanvas {
+        width: 98vw;
+        height: auto;
+      }
+    }
+
+    /* Custom Minimal Range Sliders */
+    input[type="range"].studio-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 2px;
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"].studio-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #f6b96e;
+      box-shadow: 0 0 10px rgba(246, 185, 110, 0.75);
+      border: 1px solid #fff3df;
+      transition: transform 0.15s ease, background-color 0.15s ease;
+    }
+
+    input[type="range"].studio-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.3);
+      background: #ffe3b8;
+    }
+
+    input[type="range"].studio-slider::-moz-range-thumb {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #f6b96e;
+      box-shadow: 0 0 10px rgba(246, 185, 110, 0.75);
+      border: 1px solid #fff3df;
+      transition: transform 0.15s ease;
+    }
+
+    .glass-panel {
+      background: var(--panel-bg);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--panel-border);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
+    }
+
+    .mode-btn {
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .mode-btn.active {
+      background: rgba(246, 185, 110, 0.16);
+      border-color: rgba(246, 185, 110, 0.55);
+      color: #ffe2b8;
+      box-shadow: inset 0 0 12px rgba(246, 185, 110, 0.12);
+    }
+
+    .ui-fade {
+      transition: opacity 0.45s ease, transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    body.zen-mode .ui-chrome {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px);
+    }
+
+    #dropOverlay {
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+
+    #dropOverlay.active {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+  <!-- Artwork Stage -->
+  <main id="stage">
+    <canvas id="artCanvas" width="640" height="860"></canvas>
+  </main>
+
+  <!-- Drag & Drop Overlay -->
+  <div id="dropOverlay" class="fixed inset-4 z-50 border border-dashed border-amber-300/45 rounded-2xl bg-black/70 backdrop-blur-sm flex items-center justify-center">
+    <div class="text-center">
+      <p class="serif-title italic text-3xl text-amber-100 tracking-wide">Drop image to pixel-sort</p>
+      <p class="text-[11px] uppercase tracking-[0.25em] text-white/45 mt-2">Processed locally in real time</p>
+    </div>
+  </div>
+
+  <!-- Top-Left Editorial Caption -->
+  <header class="ui-chrome ui-fade fixed top-5 left-6 z-30 pointer-events-none">
+    <div class="flex items-baseline gap-3">
+      <h1 class="serif-title italic text-xl sm:text-2xl text-amber-50/80 tracking-wide font-normal">
+        Flora Crystallis
+      </h1>
+      <span class="text-[10px] uppercase tracking-[0.24em] text-amber-200/35">No. 04</span>
+    </div>
+    <p class="text-[10px] uppercase tracking-[0.2em] text-white/30 mt-0.5">
+      Columnar Interval Pixel Sort · Interactive Study
+    </p>
+  </header>
+
+  <!-- Top-Right Telemetry & Zen Button -->
+  <div class="fixed top-5 right-6 z-40 flex items-center gap-3">
+    <div id="telemetry" class="ui-chrome ui-fade hidden sm:flex items-center gap-3 text-[10px] tracking-[0.18em] uppercase text-white/35 mr-1">
+      <span id="statCols">58 COLS</span>
+      <span class="text-white/15">/</span>
+      <span id="statFps">60 FPS</span>
+    </div>
+    <button
+      id="btnZen"
+      title="Toggle UI (H)"
+      class="px-2.5 py-1.5 rounded-full text-[10px] uppercase tracking-[0.18em] text-white/45 hover:text-amber-100 bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] transition"
+    >
+      UI [H]
+    </button>
+  </div>
+
+  <!-- Bottom-Right Compact Studio Panel (keeps center flower & bottom stem 100% clear) -->
+  <aside
+    id="studioPanel"
+    class="ui-chrome ui-fade fixed bottom-5 right-5 z-30 w-[290px] sm:w-[308px] rounded-2xl glass-panel p-4 text-[11px]"
+  >
+    <!-- Header row with collapse & Play/Pause -->
+    <div class="flex items-center justify-between pb-3 border-b border-white/[0.07]">
+      <div class="flex items-center gap-2">
+        <span id="liveDot" class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]"></span>
+        <span class="uppercase tracking-[0.2em] text-[10px] text-amber-100/80 font-medium">Sort Engine</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button
+          id="btnPlay"
+          title="Play / Pause (Space)"
+          class="px-2.5 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[10px] uppercase tracking-[0.15em] text-amber-100 transition cursor-pointer"
+        >
+          Pause
+        </button>
+        <button
+          id="btnCollapse"
+          title="Minimize Controls"
+          class="w-6 h-6 flex items-center justify-center rounded-md bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.07] text-white/60 hover:text-white transition cursor-pointer"
+        >
+          –
+        </button>
+      </div>
+    </div>
+
+    <div id="panelBody" class="pt-3 space-y-3.5">
+      <!-- Mode Selector -->
+      <div>
+        <div class="grid grid-cols-4 gap-1">
+          <button data-mode="cascade" class="mode-btn active py-1.5 px-1 rounded-lg border border-white/[0.07] bg-white/[0.02] text-[9.5px] uppercase tracking-[0.1em] text-white/60 hover:text-white cursor-pointer">
+            Cascade
+          </button>
+          <button data-mode="breathe" class="mode-btn py-1.5 px-1 rounded-lg border border-white/[0.07] bg-white/[0.02] text-[9.5px] uppercase tracking-[0.1em] text-white/60 hover:text-white cursor-pointer">
+            Breathe
+          </button>
+          <button data-mode="thermal" class="mode-btn py-1.5 px-1 rounded-lg border border-white/[0.07] bg-white/[0.02] text-[9.5px] uppercase tracking-[0.1em] text-white/60 hover:text-white cursor-pointer">
+            Thermal
+          </button>
+          <button data-mode="sculpt" class="mode-btn py-1.5 px-1 rounded-lg border border-white/[0.07] bg-white/[0.02] text-[9.5px] uppercase tracking-[0.1em] text-white/60 hover:text-white cursor-pointer">
+            Sculpt
+          </button>
+        </div>
+      </div>
+
+      <!-- Sliders -->
+      <div class="space-y-2.5">
+        <div>
+          <div class="flex justify-between text-[10px] tracking-[0.14em] uppercase mb-1">
+            <span class="text-white/50">Sort Intensity</span>
+            <span id="valMix" class="text-amber-200/85">92%</span>
+          </div>
+          <input id="slMix" type="range" min="0" max="100" value="92" class="studio-slider" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-[10px] tracking-[0.14em] uppercase mb-1">
+            <span class="text-white/50">Column Slit</span>
+            <span id="valCol" class="text-amber-200/85">11 px</span>
+          </div>
+          <input id="slCol" type="range" min="1" max="26" value="11" class="studio-slider" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-[10px] tracking-[0.14em] uppercase mb-1">
+            <span class="text-white/50">Threshold</span>
+            <span id="valThresh" class="text-amber-200/85">0.16</span>
+          </div>
+          <input id="slThresh" type="range" min="4" max="52" value="16" class="studio-slider" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-[10px] tracking-[0.14em] uppercase mb-1">
+            <span class="text-white/50">Interval Span</span>
+            <span id="valSpan" class="text-amber-200/85">44 px</span>
+          </div>
+          <input id="slSpan" type="range" min="12" max="160" value="44" class="studio-slider" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-[10px] tracking-[0.14em] uppercase mb-1">
+            <span class="text-white/50">Wave Speed</span>
+            <span id="valSpeed" class="text-amber-200/85">1.0×</span>
+          </div>
+          <input id="slSpeed" type="range" min="0" max="250" value="100" class="studio-slider" />
+        </div>
+      </div>
+
+      <!-- Footer Actions -->
+      <div class="pt-2 border-t border-white/[0.07] flex items-center justify-between gap-1.5">
+        <label class="flex-1 text-center py-1.5 px-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.07] text-[9.5px] uppercase tracking-[0.14em] text-white/70 hover:text-amber-100 transition cursor-pointer">
+          Load Image
+          <input id="fileInput" type="file" accept="image/*" class="hidden" />
+        </label>
+        <button
+          id="btnResetFlower"
+          class="hidden py-1.5 px-2.5 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 border border-amber-300/30 text-[9.5px] uppercase tracking-[0.14em] text-amber-200 transition cursor-pointer"
+        >
+          Specimen
+        </button>
+        <button
+          id="btnSnap"
+          title="Save PNG Snapshot (S)"
+          class="py-1.5 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.07] text-[9.5px] uppercase tracking-[0.14em] text-white/70 hover:text-amber-100 transition cursor-pointer"
+        >
+          Save PNG
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Subtle Pointer Hint (fades out automatically) -->
+  <div id="hintBanner" class="ui-chrome fixed bottom-5 left-6 z-20 pointer-events-none transition-opacity duration-1000">
+    <p class="text-[10px] uppercase tracking-[0.2em] text-white/30">
+      Move cursor across petals to comb columns
+    </p>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // =========================================================================
+      // 1. DETERMINISTIC PRNG & VALUE NOISE UTILITIES
+      // =========================================================================
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      // Fast 2D smooth value noise for organic botanical silhouettes & wave fields
+      const PERM = new Uint8Array(512);
+      (() => {
+        const rng = mulberry32(90421);
+        const p = new Uint8Array(256);
+        for (let i = 0; i < 256; i++) p[i] = i;
+        for (let i = 255; i > 0; i--) {
+          const j = Math.floor(rng() * (i + 1));
+          const tmp = p[i];
+          p[i] = p[j];
+          p[j] = tmp;
+        }
+        for (let i = 0; i < 512; i++) PERM[i] = p[i & 255];
+      })();
+
+      function hash2(ix, iy) {
+        return PERM[(ix & 255) + PERM[iy & 255]] / 255;
+      }
+
+      function noise2D(x, y) {
+        const ix = Math.floor(x);
+        const iy = Math.floor(y);
+        const fx = x - ix;
+        const fy = y - iy;
+        const ux = fx * fx * (3 - 2 * fx);
+        const uy = fy * fy * (3 - 2 * fy);
+        const a = hash2(ix, iy);
+        const b = hash2(ix + 1, iy);
+        const c = hash2(ix, iy + 1);
+        const d = hash2(ix + 1, iy + 1);
+        return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+      }
+
+      function fbm(x, y) {
+        return (
+          0.55 * noise2D(x, y) +
+          0.28 * noise2D(x * 2.03 + 11.7, y * 2.03 + 5.3) +
+          0.17 * noise2D(x * 4.11 + 23.1, y * 4.11 + 19.8)
+        );
+      }
+
+      // =========================================================================
+      // 2. CANVAS SETUP & PRE-ALLOCATED TYPED ARRAYS (ZERO-GC 60FPS ENGINE)
+      // =========================================================================
+      const W = 640;
+      const H = 860;
+      const NUM_PIXELS = W * H;
+
+      const artCanvas = document.getElementById('artCanvas');
+      const ctx = artCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
+
+      // Offscreen source buffer holding the master botanical specimen (or uploaded image)
+      const srcCanvas = document.createElement('canvas');
+      srcCanvas.width = W;
+      srcCanvas.height = H;
+      const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
+
+      // Pixel buffers
+      let srcPixels32 = new Uint32Array(NUM_PIXELS);
+      let srcBytes = new Uint8ClampedArray(srcPixels32.buffer);
+      const srcLum = new Float32Array(NUM_PIXELS);     // Per-pixel perceptual luminance [0..1]
+      const srcWarmth = new Float32Array(NUM_PIXELS);  // Per-pixel amber/warmth key for rich sorting
+      const stemProtect = new Uint8Array(NUM_PIXELS);  // Protects lower sinuous stem from wide block smear
+
+      const outImageData = ctx.createImageData(W, H);
+      const outBytes = outImageData.data;
+      const outPixels32 = new Uint32Array(outBytes.buffer);
+
+      // Scratch buffers for real-time column sorting (reused every frame)
+      const rowAvgR = new Float32Array(H);
+      const rowAvgG = new Float32Array(H);
+      const rowAvgB = new Float32Array(H);
+      const rowKey = new Float32Array(H);
+      const rowLumBuf = new Float32Array(H);
+      const sortedRowMap = new Float32Array(H); // Maps destination y -> source y within column
+      const intervalIdx = new Int32Array(H);
+      const intervalKeys = new Float32Array(H);
+
+      // Per-pixel temporal coordinate buffer for silky, inertia-smoothed 60fps sorting
+      const smoothMapY = new Float32Array(NUM_PIXELS);
+      let smoothInitialized = false;
+
+      // Offscreen quarter-res canvas for subtle photographic halation bloom
+      const bloomCanvas = document.createElement('canvas');
+      bloomCanvas.width = W >> 2;
+      bloomCanvas.height = H >> 2;
+      const bloomCtx = bloomCanvas.getContext('2d');
+
+      // Scratch buffers for 1px fine bristle sorting
+      const bristleIdx = new Int32Array(H);
+      const bristleKeys = new Float32Array(H);
+
+      let isCustomImage = false;
+
+      function resetSmoothMap() {
+        for (let y = 0; y < H; y++) {
+          const rowOff = y * W;
+          for (let x = 0; x < W; x++) {
+            smoothMapY[rowOff + x] = y;
+          }
+        }
+        smoothInitialized = true;
+      }
+
+      // =========================================================================
+      // 3. PROCEDURAL BOTANICAL SPECIMEN RENDERER (FAITHFUL TO REFERENCE ARTWORK)
+      // =========================================================================
+      function evalCubic(p0, p1, p2, p3, t) {
+        const mt = 1 - t;
+        return (
+          mt * mt * mt * p0 +
+          3 * mt * mt * t * p1 +
+          3 * mt * t * t * p2 +
+          t * t * t * p3
+        );
+      }
+
+      function buildBotanicalSpecimen() {
+        isCustomImage = false;
+        stemProtect.fill(0);
+        const rng = mulberry32(20260418);
+
+        // Pure studio black void
+        srcCtx.fillStyle = '#000000';
+        srcCtx.fillRect(0, 0, W, H);
+
+        // -----------------------------------------------------------------------
+        // A. THE SINUOUS SPECULAR STEM (Exact S-curve down to bottom center)
+        // -----------------------------------------------------------------------
+        const stemSegments = [
+          // Upper curve from receptacle out to right bend
+          {
+            x0: 0.562 * W, y0: 0.542 * H,
+            x1: 0.635 * W, y1: 0.585 * H,
+            x2: 0.708 * W, y2: 0.625 * H,
+            x3: 0.701 * W, y3: 0.668 * H
+          },
+          // Middle inflection sweeping gracefully back left
+          {
+            x0: 0.701 * W, y0: 0.668 * H,
+            x1: 0.694 * W, y1: 0.718 * H,
+            x2: 0.510 * W, y2: 0.772 * H,
+            x3: 0.504 * W, y3: 0.846 * H
+          },
+          // Lower descent exiting bottom edge slightly right of center
+          {
+            x0: 0.504 * W, y0: 0.846 * H,
+            x1: 0.499 * W, y1: 0.905 * H,
+            x2: 0.506 * W, y2: 0.962 * H,
+            x3: 0.517 * W, y3: 1.002 * H
+          }
+        ];
+
+        const stemPts = [];
+        for (let s = 0; s < stemSegments.length; s++) {
+          const seg = stemSegments[s];
+          const steps = 220;
+          for (let i = 0; i <= steps; i++) {
+            if (s > 0 && i === 0) continue;
+            const t = i / steps;
+            const gx = evalCubic(seg.x0, seg.x1, seg.x2, seg.x3, t);
+            const gy = evalCubic(seg.y0, seg.y1, seg.y2, seg.y3, t);
+            const globalT = (s + t) / stemSegments.length;
+            stemPts.push({ x: gx, y: gy, t: globalT });
+          }
+        }
+
+        // Draw subtle organic stem core + broken silver-ivory studio rim highlights
+        srcCtx.lineCap = 'round';
+        for (let i = 1; i < stemPts.length; i++) {
+          const p0 = stemPts[i - 1];
+          const p1 = stemPts[i];
+          const gt = p1.t;
+
+          // Dark botanical stem core
+          const baseW = 2.1 - gt * 0.75;
+          srcCtx.strokeStyle = 'rgba(26, 28, 25, 0.92)';
+          srcCtx.lineWidth = baseW;
+          srcCtx.beginPath();
+          srcCtx.moveTo(p0.x, p0.y);
+          srcCtx.lineTo(p1.x, p1.y);
+          srcCtx.stroke();
+
+          // Specular silver rim light catching curves (strongest on right bend & bottom tip)
+          const nSpec = noise2D(gt * 38.0, 4.2);
+          const bendGlow = Math.exp(-Math.pow((gt - 0.31) / 0.14, 2)) * 0.68;
+          const midGlint = Math.exp(-Math.pow((gt - 0.58) / 0.12, 2)) * 0.36;
+          const tailGlow = Math.pow(Math.max(0, (gt - 0.76) / 0.24), 1.35) * 0.95;
+          const specAlpha = Math.min(0.95, Math.max(0, (bendGlow + midGlint + tailGlow) * (0.45 + 0.85 * nSpec)));
+
+          if (specAlpha > 0.04) {
+            srcCtx.strokeStyle = `rgba(226, 230, 236, ${specAlpha.toFixed(3)})`;
+            srcCtx.lineWidth = 0.85 + tailGlow * 0.45;
+            srcCtx.beginPath();
+            srcCtx.moveTo(p0.x + 0.35, p0.y);
+            srcCtx.lineTo(p1.x + 0.35, p1.y);
+            srcCtx.stroke();
+          }
+
+          // Mark stem protection mask below calyx so wide column blocks don't boxify the thin stem
+          if (p1.y > 0.59 * H) {
+            const ix = Math.round(p1.x);
+            const iy = Math.round(p1.y);
+            for (let dy = -3; dy <= 3; dy++) {
+              for (let dx = -4; dx <= 4; dx++) {
+                const px = ix + dx;
+                const py = iy + dy;
+                if (px >= 0 && px < W && py >= 0 && py < H) {
+                  stemProtect[py * W + px] = 1;
+                }
+              }
+            }
+          }
+        }
+
+        // -----------------------------------------------------------------------
+        // B. DEEP SHADOWED LEFT-SIDE WISPY TENDRILS (Organic unsorted contrast)
+        // -----------------------------------------------------------------------
+        for (let i = 0; i < 620; i++) {
+          const angle = Math.PI * (0.72 + rng() * 0.66); // Left & lower-left sweep
+          const radStart = (0.04 + rng() * 0.18) * W;
+          const ox = 0.36 * W + Math.cos(angle) * radStart * 0.65;
+          const oy = 0.44 * H + Math.sin(angle) * radStart * 0.52 + (rng() - 0.3) * 55;
+
+          const len = (32 + rng() * 98) * (0.65 + 0.6 * rng());
+          const curl = (rng() - 0.48) * 1.15;
+          const mx = ox + Math.cos(angle + curl * 0.4) * len * 0.55;
+          const my = oy + Math.sin(angle + curl * 0.4) * len * 0.55 + rng() * 14;
+          const ex = ox + Math.cos(angle + curl) * len;
+          const ey = oy + Math.sin(angle + curl) * len + (rng() - 0.35) * 24;
+
+          const tone = rng();
+          let r, g, b, a;
+          if (tone < 0.55) {
+            // Deep burnt umber / smoky plum shadow filaments
+            r = 40 + rng() * 34;
+            g = 18 + rng() * 18;
+            b = 22 + rng() * 24;
+            a = 0.24 + rng() * 0.38;
+          } else if (tone < 0.88) {
+            // Muted russet / dusty mauve-brown wisps
+            r = 76 + rng() * 44;
+            g = 38 + rng() * 26;
+            b = 38 + rng() * 28;
+            a = 0.22 + rng() * 0.35;
+          } else {
+            // Subtle warm copper-rose grazing hair
+            r = 128 + rng() * 45;
+            g = 74 + rng() * 32;
+            b = 62 + rng() * 30;
+            a = 0.18 + rng() * 0.28;
+          }
+
+          srcCtx.strokeStyle = `rgba(${r | 0}, ${g | 0}, ${b | 0}, ${a.toFixed(3)})`;
+          srcCtx.lineWidth = 0.55 + rng() * 1.15;
+          srcCtx.beginPath();
+          srcCtx.moveTo(ox, oy);
+          srcCtx.quadraticCurveTo(mx, my, ex, ey);
+          srcCtx.stroke();
+
+          // Occasional tiny glowing golden pollen fleck caught in dark tendrils
+          if (rng() < 0.032) {
+            srcCtx.fillStyle = `rgba(248, ${185 + (rng() * 50) | 0}, ${105 + (rng() * 55) | 0}, ${(0.55 + rng() * 0.4).toFixed(2)})`;
+            srcCtx.beginPath();
+            srcCtx.arc(ex, ey, 0.9 + rng() * 1.2, 0, Math.PI * 2);
+            srcCtx.fill();
+          }
+        }
+
+        // -----------------------------------------------------------------------
+        // C. BOTTOM CALYX ROOTS & HANGING GOLDEN ANTHER DROPLETS
+        // -----------------------------------------------------------------------
+        for (let i = 0; i < 85; i++) {
+          const spread = (rng() - 0.5) * 2;
+          const sx = (0.508 + spread * 0.13) * W;
+          const sy = (0.515 + rng() * 0.035) * H;
+          const droopLen = (28 + rng() * 88) * (1 - Math.abs(spread) * 0.38);
+          const sway = spread * (18 + rng() * 42) + (rng() - 0.5) * 22;
+
+          const cx1 = sx + sway * 0.45;
+          const cy1 = sy + droopLen * 0.52;
+          const ex = sx + sway;
+          const ey = sy + droopLen;
+
+          const bright = rng() < 0.28 ? 1.35 : 0.85;
+          const r = Math.min(255, (58 + rng() * 48) * bright);
+          const g = Math.min(255, (38 + rng() * 34) * bright);
+          const b = Math.min(255, (36 + rng() * 34) * bright);
+
+          srcCtx.strokeStyle = `rgba(${r | 0}, ${g | 0}, ${b | 0}, ${(0.35 + rng() * 0.42).toFixed(3)})`;
+          srcCtx.lineWidth = 0.65 + rng() * 0.95;
+          srcCtx.beginPath();
+          srcCtx.moveTo(sx, sy);
+          srcCtx.quadraticCurveTo(cx1, cy1, ex, ey);
+          srcCtx.stroke();
+
+          // Signature glowing golden-cream stamen tips hanging right below center
+          const isCentralCluster = Math.abs(ex - 0.51 * W) < 0.038 * W && ey > 0.565 * H;
+          const isSideSpark = rng() < 0.11 && ey > 0.545 * H;
+          if ((isCentralCluster && rng() < 0.42) || isSideSpark) {
+            const tipR = 1.4 + rng() * 1.9;
+            const grd = srcCtx.createRadialGradient(ex, ey, 0, ex, ey, tipR * 2.4);
+            grd.addColorStop(0, 'rgba(255, 242, 198, 0.96)');
+            grd.addColorStop(0.45, 'rgba(245, 178, 86, 0.78)');
+            grd.addColorStop(1, 'rgba(120, 62, 24, 0)');
+            srcCtx.fillStyle = grd;
+            srcCtx.beginPath();
+            srcCtx.arc(ex, ey, tipR * 2.4, 0, Math.PI * 2);
+            srcCtx.fill();
+          }
+        }
+
+        // -----------------------------------------------------------------------
+        // D. VOLUMETRIC SUBSURFACE GLOW UNDERPAINTING
+        // -----------------------------------------------------------------------
+        const coreGlow = srcCtx.createRadialGradient(
+          0.545 * W, 0.382 * H, 8,
+          0.515 * W, 0.372 * H, 0.37 * W
+        );
+        coreGlow.addColorStop(0.0, 'rgba(215, 108, 32, 0.62)');
+        coreGlow.addColorStop(0.42, 'rgba(155, 68, 22, 0.46)');
+        coreGlow.addColorStop(0.75, 'rgba(72, 34, 28, 0.24)');
+        coreGlow.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+        srcCtx.save();
+        srcCtx.translate(0.515 * W, 0.372 * H);
+        srcCtx.scale(1.06, 0.74);
+        srcCtx.translate(-0.515 * W, -0.372 * H);
+        srcCtx.fillStyle = coreGlow;
+        srcCtx.fillRect(0, 0, W, H);
+        srcCtx.restore();
+
+        // -----------------------------------------------------------------------
+        // E. OUTER PERIMETER DELICATE CROWN & RIGHT-EDGE FILAMENTS
+        // -----------------------------------------------------------------------
+        // Helper for the flower's exact cushion-dome silhouette radius at angle theta
+        function domeRadius(theta) {
+          const cosT = Math.cos(theta);
+          const sinT = Math.sin(theta);
+          let rx = 0.355 * W;
+          let ry = 0.215 * H;
+          // Slightly flatter bottom calyx arch, fuller upper dome
+          if (sinT > 0) {
+            ry = 0.168 * H * (1.0 - 0.12 * Math.pow(sinT, 2));
+          } else {
+            ry = 0.224 * H;
+          }
+          // Subtle organic tufts around perimeter
+          const tuft = 0.88 + 0.23 * fbm(cosT * 3.4 + 7.1, sinT * 3.4 + 2.9);
+          return { rx: rx * tuft, ry: ry * tuft };
+        }
+
+        const domeCX = 0.522 * W;
+        const domeCY = 0.376 * H;
+
+        // Delicate wispy tendrils around crown, right side, and upper-left
+        for (let i = 0; i < 720; i++) {
+          const theta = rng() * Math.PI * 2;
+          const { rx, ry } = domeRadius(theta);
+          const rFrac = 0.84 + rng() * 0.24;
+          const sx = domeCX + Math.cos(theta) * rx * rFrac;
+          const sy = domeCY + Math.sin(theta) * ry * rFrac;
+
+          const outLen = 10 + rng() * 34;
+          const bend = (rng() - 0.5) * 1.25;
+          const mx = sx + Math.cos(theta + bend * 0.5) * outLen * 0.55;
+          const my = sy + Math.sin(theta + bend * 0.5) * outLen * 0.55;
+          const ex = sx + Math.cos(theta + bend) * outLen;
+          const ey = sy + Math.sin(theta + bend) * outLen;
+
+          // Lighting factor: bright golden-peach on right/top, dusty lavender-mauve on fringes, dark on lower-left
+          const lightX = (sx - domeCX) / (0.36 * W);
+          const lightY = (sy - domeCY) / (0.22 * H);
+          const illum = Math.max(0.08, Math.min(1.15, 0.62 + lightX * 0.38 - lightY * 0.22));
+
+          let r, g, b, alpha;
+          const pick = rng();
+          if (pick < 0.44) {
+            // Pearlescent mauve-lavender / silver-rose fringe hair (authentic to reference crown!)
+            r = (165 + rng() * 68) * illum;
+            g = (132 + rng() * 58) * illum;
+            b = (142 + rng() * 64) * illum;
+            alpha = 0.22 + rng() * 0.36;
+          } else if (pick < 0.84) {
+            // Warm amber-apricot filament
+            r = (225 + rng() * 30) * illum;
+            g = (142 + rng() * 62) * illum;
+            b = (78 + rng() * 52) * illum;
+            alpha = 0.25 + rng() * 0.42;
+          } else {
+            // Bright cream-gold tip hair
+            r = Math.min(255, (250 + rng() * 15) * (0.25 + illum * 0.85));
+            g = Math.min(255, (215 + rng() * 35) * (0.25 + illum * 0.85));
+            b = Math.min(255, (152 + rng() * 55) * (0.25 + illum * 0.85));
+            alpha = 0.3 + rng() * 0.45;
+          }
+
+          srcCtx.strokeStyle = `rgba(${r | 0}, ${g | 0}, ${b | 0}, ${alpha.toFixed(3)})`;
+          srcCtx.lineWidth = 0.55 + rng() * 1.05;
+          srcCtx.beginPath();
+          srcCtx.moveTo(sx, sy);
+          srcCtx.quadraticCurveTo(mx, my, ex, ey);
+          srcCtx.stroke();
+
+          // Occasional crisp golden anther tip at outer right/crown wisps
+          if (rng() < 0.065 && illum > 0.52) {
+            srcCtx.fillStyle = `rgba(255, 232, 168, ${(0.55 + rng() * 0.4).toFixed(2)})`;
+            srcCtx.beginPath();
+            srcCtx.arc(ex, ey, 1.0 + rng() * 1.3, 0, Math.PI * 2);
+            srcCtx.fill();
+          }
+        }
+
+        // -----------------------------------------------------------------------
+        // F. 105 PACKED 3D FLORET UMBELS (Creates deep crevices + blazing amber/ivory petals)
+        // -----------------------------------------------------------------------
+        const clusters = [];
+        for (let c = 0; c < 110; c++) {
+          // Golden-angle phyllotaxis inside dome + organic jitter
+          const frac = Math.sqrt((c + 0.5) / 110);
+          const phi = c * 2.3999632 + (rng() - 0.5) * 0.28;
+          const { rx, ry } = domeRadius(phi);
+          const cx = domeCX + Math.cos(phi) * rx * frac * 0.95 + (rng() - 0.5) * 14;
+          const cy = domeCY + Math.sin(phi) * ry * frac * 0.95 + (rng() - 0.5) * 11;
+          clusters.push({ x: cx, y: cy, r: frac, phi });
+        }
+
+        // Sort clusters back-to-front (outer/lower shadow first, luminous upper-right core forward)
+        clusters.sort((a, b) => a.x * 0.35 - a.y * 0.15 - (b.x * 0.35 - b.y * 0.15));
+
+        for (let c = 0; c < clusters.length; c++) {
+          const cl = clusters[c];
+          const nx = (cl.x - domeCX) / (0.36 * W); // -1..1
+          const ny = (cl.y - domeCY) / (0.22 * H); // -1..1
+
+          // Directional studio key light from center-right + warm core radiance
+          const distCore = Math.hypot(nx - 0.12, ny - 0.04);
+          const coreHeat = Math.max(0, 1.0 - distCore * 0.82);
+          const leftShadow = Math.max(0.14, Math.min(1.18, 0.72 + nx * 0.46 - ny * 0.14));
+          const rimFactor = Math.pow(Math.min(1, cl.r), 1.9);
+
+          // 1. Deep shadow pocket under each floret cluster (crucial contrast for pixel sorting!)
+          const pocketR = 12 + rng() * 15;
+          const pGrd = srcCtx.createRadialGradient(cl.x - 3, cl.y + 4, 1, cl.x, cl.y, pocketR);
+          pGrd.addColorStop(0, `rgba(${(34 * leftShadow) | 0}, ${(14 * leftShadow) | 0}, ${(14 * leftShadow) | 0}, 0.72)`);
+          pGrd.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          srcCtx.fillStyle = pGrd;
+          srcCtx.beginPath();
+          srcCtx.arc(cl.x, cl.y, pocketR, 0, Math.PI * 2);
+          srcCtx.fill();
+
+          // 2. Radiating curved micro-petals / filaments per cluster (~36 strokes each = ~3,960 petals)
+          const petalCount = 34 + ((rng() * 14) | 0);
+          for (let p = 0; p < petalCount; p++) {
+            const pAng = rng() * Math.PI * 2;
+            const pLen = (7 + rng() * 21) * (1.05 - rimFactor * 0.2);
+            const curve = (rng() - 0.5) * 1.1;
+
+            const x0 = cl.x + (rng() - 0.5) * 5;
+            const y0 = cl.y + (rng() - 0.5) * 5;
+            const xm = x0 + Math.cos(pAng + curve * 0.5) * pLen * 0.55;
+            const ym = y0 + Math.sin(pAng + curve * 0.5) * pLen * 0.55;
+            const x1 = x0 + Math.cos(pAng + curve) * pLen;
+            const y1 = y0 + Math.sin(pAng + curve) * pLen;
+
+            // Petal normal catch-light
+            const petalLight = Math.max(0.2, 0.68 + Math.cos(pAng - 0.35) * 0.35) * leftShadow;
+            const roll = rng();
+
+            let r, g, b, a;
+            if (rimFactor > 0.58 && roll < 0.36) {
+              // Dusty lavender / pearlescent mauve-rose outer petals (matches reference fringes!)
+              r = Math.min(255, (186 + rng() * 52) * petalLight);
+              g = Math.min(255, (146 + rng() * 48) * petalLight);
+              b = Math.min(255, (152 + rng() * 54) * petalLight);
+              a = 0.38 + rng() * 0.36;
+            } else if (roll < 0.26) {
+              // Rich burnt sienna / roasted copper inner petal
+              r = Math.min(255, (168 + rng() * 52) * petalLight);
+              g = Math.min(255, (76 + rng() * 42) * petalLight);
+              b = Math.min(255, (28 + rng() * 28) * petalLight);
+              a = 0.45 + rng() * 0.38;
+            } else if (roll < 0.76) {
+              // Incandescent honey-amber & marigold mid-petals
+              const boost = 0.88 + coreHeat * 0.34;
+              r = Math.min(255, (232 + rng() * 23) * petalLight * boost);
+              g = Math.min(255, (132 + rng() * 56) * petalLight * boost);
+              b = Math.min(255, (48 + rng() * 44) * petalLight * (0.85 + rimFactor * 0.35));
+              a = 0.42 + rng() * 0.42;
+            } else {
+              // Sunlit peach-ivory & cream-gold specular petals
+              const boost = 0.92 + coreHeat * 0.35;
+              r = Math.min(255, (252 + rng() * 8) * Math.min(1.12, petalLight * boost));
+              g = Math.min(255, (204 + rng() * 44) * Math.min(1.10, petalLight * boost));
+              b = Math.min(255, (134 + rng() * 78) * Math.min(1.08, petalLight * boost));
+              a = 0.48 + rng() * 0.44;
+            }
+
+            srcCtx.strokeStyle = `rgba(${r | 0}, ${g | 0}, ${b | 0}, ${a.toFixed(3)})`;
+            srcCtx.lineWidth = 0.7 + rng() * 1.45;
+            srcCtx.beginPath();
+            srcCtx.moveTo(x0, y0);
+            srcCtx.quadraticCurveTo(xm, ym, x1, y1);
+            srcCtx.stroke();
+          }
+
+          // 3. Crisp glowing golden-white pollen sparks on sunlit clusters
+          if (leftShadow > 0.45) {
+            const sparks = 2 + ((rng() * 5 * leftShadow) | 0);
+            for (let s = 0; s < sparks; s++) {
+              const sx = cl.x + (rng() - 0.5) * 16;
+              const sy = cl.y + (rng() - 0.5) * 14;
+              const sr = 0.8 + rng() * 1.65;
+              srcCtx.fillStyle = `rgba(255, ${232 + ((rng() * 23) | 0)}, ${175 + ((rng() * 68) | 0)}, ${(0.55 + rng() * 0.42).toFixed(2)})`;
+              srcCtx.beginPath();
+              srcCtx.arc(sx, sy, sr, 0, Math.PI * 2);
+              srcCtx.fill();
+            }
+          }
+        }
+
+        cacheSourceBuffer();
+      }
+
+      // Caches RGBA, luminance, and warmth tables from srcCanvas for ultra-fast 60fps sorting
+      function cacheSourceBuffer() {
+        const img = srcCtx.getImageData(0, 0, W, H);
+        srcBytes = new Uint8ClampedArray(img.data);
+        srcPixels32 = new Uint32Array(srcBytes.buffer);
+
+        for (let i = 0; i < NUM_PIXELS; i++) {
+          const p4 = i << 2;
+          const r = srcBytes[p4];
+          const g = srcBytes[p4 + 1];
+          const b = srcBytes[p4 + 2];
+          // Perceptual luminance [0..1]
+          const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+          srcLum[i] = lum;
+          // Warmth-weighted sort key (rewards golden/ivory brilliance)
+          srcWarmth[i] = (0.38 * r + 0.47 * g + 0.15 * b) / 255;
+        }
+
+        resetSmoothMap();
+      }
+
+      // =========================================================================
+      // 4. INTERACTIVE STATE & CONTROLS
+      // =========================================================================
+      const params = {
+        mode: 'cascade',     // 'cascade' | 'breathe' | 'thermal' | 'sculpt'
+        playing: true,
+        sortMix: 0.92,       // 0..1
+        colWidth: 11,        // 1..26 px (11px matches reference fluted columns)
+        threshold: 0.16,     // 0.04..0.52 luminance threshold
+        intervalSpan: 44,    // 12..160 px max interval band height
+        speed: 1.0           // 0..2.5x wave speed
+      };
+
+      const pointer = {
+        x: W * 0.52,
+        y: H * 0.38,
+        vx: 0,
+        vy: 0,
+        active: false,
+        energy: 0
+      };
+
+      // Precomputed subtle analog grain table (avoids Math.random() inside pixel loop)
+      const GRAIN_LEN = 4096;
+      const grainLUT = new Int8Array(GRAIN_LEN);
+      (() => {
+        const rng = mulberry32(77123);
+        for (let i = 0; i < GRAIN_LEN; i++) {
+          grainLUT[i] = Math.round((rng() - 0.5) * 7);
+        }
+      })();
+
+      // Fast in-place insertion/shell sort on small Float32 key + Int32 index arrays (zero allocations!)
+      function sortIndicesAsc(indices, keys, count) {
+        if (count <= 1) return;
+        if (count < 28) {
+          for (let i = 1; i < count; i++) {
+            const idxVal = indices[i];
+            const keyVal = keys[i];
+            let j = i - 1;
+            while (j >= 0 && keys[j] > keyVal) {
+              indices[j + 1] = indices[j];
+              keys[j + 1] = keys[j];
+              j--;
+            }
+            indices[j + 1] = idxVal;
+            keys[j + 1] = keyVal;
+          }
+          return;
+        }
+        // Ciura shell sort gap sequence — blazingly fast for N = 28..860 with zero recursion/GC
+        const gaps = [301, 132, 57, 23, 10, 4, 1];
+        for (let g = 0; g < 7; g++) {
+          const gap = gaps[g];
+          if (gap >= count) continue;
+          for (let i = gap; i < count; i++) {
+            const idxVal = indices[i];
+            const keyVal = keys[i];
+            let j = i;
+            while (j >= gap && keys[j - gap] > keyVal) {
+              indices[j] = indices[j - gap];
+              keys[j] = keys[j - gap];
+              j -= gap;
+            }
+            indices[j] = idxVal;
+            keys[j] = keyVal;
+          }
+        }
+      }
+
+      // =========================================================================
+      // 5. REAL-TIME COLUMNAR PIXEL-SORT & CROWN BRISTLE ANIMATION ENGINE
+      // =========================================================================
+      let simTime = 2.4; // Start on an evocative wave phase matching reference image
+      let frameCounter = 0;
+
+      function renderFrame(dt) {
+        if (params.playing) {
+          simTime += dt * params.speed;
+        }
+        frameCounter++;
+
+        // Smooth pointer energy decay & temporal coordinate inertia factor
+        pointer.energy *= 0.93;
+        pointer.vx *= 0.88;
+        pointer.vy *= 0.88;
+        const inertiaLerp = 1.0 - Math.exp(-dt * 13.5);
+
+        const colW = params.colWidth | 0;
+        const baseThresh = params.threshold;
+        const baseSpan = params.intervalSpan;
+        const masterMix = params.sortMix;
+        const mode = params.mode;
+        const t = simTime;
+
+        // -----------------------------------------------------------------------
+        // PASS 1: Base Botanical Layer (with subtle nocturnal breeze on tendrils)
+        // -----------------------------------------------------------------------
+        const grainShift = (frameCounter * 197) & 4095;
+        for (let y = 0; y < H; y++) {
+          const rowOff = y * W;
+          const swayMask = !isCustomImage && y < 0.72 * H ? 1.0 : 0.0;
+          const windX = swayMask * Math.sin(t * 1.15 + y * 0.022) * 0.9;
+
+          for (let x = 0; x < W; x++) {
+            const idx = rowOff + x;
+            let sIdx = idx;
+
+            if (swayMask > 0 && srcLum[idx] < baseThresh * 1.12 && stemProtect[idx] === 0) {
+              const sx = Math.max(0, Math.min(W - 1, Math.round(x + windX)));
+              sIdx = rowOff + sx;
+            }
+
+            const raw32 = srcPixels32[sIdx];
+            if ((raw32 & 0x00FFFFFF) === 0) {
+              const g = grainLUT[(idx + grainShift) & 4095];
+              const v = g > 1 ? g : 0;
+              outPixels32[idx] = (255 << 24) | (v << 16) | (v << 8) | v;
+            } else {
+              outPixels32[idx] = raw32;
+            }
+          }
+        }
+
+        // -----------------------------------------------------------------------
+        // PASS 2: COLUMNAR INTERVAL PIXEL SORT (Woven Fluted Slats + Fluid Inertia)
+        // -----------------------------------------------------------------------
+        const numCols = Math.ceil(W / colW);
+
+        for (let c = 0; c < numCols; c++) {
+          const x0 = c * colW;
+          const x1 = Math.min(W, x0 + colW);
+          const actualW = x1 - x0;
+          const invW = 1 / actualW;
+          const cx = x0 + actualW * 0.5;
+          const cn = cx / W; // 0..1 across width
+          const parity = (c & 1) === 0 ? 1 : -1;
+
+          // Pointer proximity to this column
+          const dxPtr = cx - pointer.x;
+          const ptrColProx = Math.exp(-(dxPtr * dxPtr) / (56 * 56)) * (pointer.active ? 1.0 : pointer.energy);
+
+          // Mode-specific column sort choreography
+          let colSortMix = masterMix;
+          let colShiftY = 0;
+          let keyWavePhase = 0;
+          let keyWaveAmp = 0.16;
+          let sortInvert = false;
+
+          if (mode === 'cascade') {
+            // Signature Reference Mode: crisp woven vertical columns, harmonic ripple waves,
+            // subtle odd/even column counter-glide, and narrow traveling botanical reveal waves
+            const waveA = Math.sin(cn * 12.5 - t * 1.45);
+            const revealBell = Math.exp(-Math.pow(Math.sin(cn * Math.PI * 1.5 - t * 0.48), 2) / 0.038);
+            colSortMix = masterMix * (1.0 - 0.56 * revealBell);
+
+            // Alternating micro-slat vertical offset creates iconic stepped crown & crisp vertical seams
+            colShiftY = (parity * 2.8 * Math.sin(t * 0.88 + c * 0.85) + waveA * 3.6) * masterMix;
+            keyWavePhase = t * 2.1 - cn * 7.5;
+            keyWaveAmp = 0.21;
+          } else if (mode === 'breathe') {
+            // Poetic radial metamorphosis between raw nocturnal flower and crystalline sorted columns
+            const sweep = 0.5 + 0.5 * Math.sin(t * 0.72 - Math.abs(cn - 0.52) * 4.5);
+            const eased = sweep * sweep * (3 - 2 * sweep);
+            colSortMix = masterMix * eased;
+            colShiftY = (parity * 1.8 + Math.sin(t * 1.05 + c * 0.9) * 3.8) * eased;
+            keyWavePhase = t * 1.6 + c * 0.4;
+            keyWaveAmp = 0.16 * eased;
+          } else if (mode === 'thermal') {
+            // Rising incandescent ember streams inside each vertical column
+            colSortMix = masterMix;
+            const rise = Math.sin(t * 1.65 + c * 0.72);
+            colShiftY = (-3.5 + rise * 3.2) * masterMix;
+            keyWavePhase = t * 3.8 + c * 0.55;
+            keyWaveAmp = 0.28;
+            sortInvert = true;
+          } else if (mode === 'sculpt') {
+            // Quiet ambient base; cursor combs, stretches, and crystallizes columns on contact
+            const idleBase = masterMix * 0.18;
+            colSortMix = Math.min(1.0, idleBase + ptrColProx * 0.95);
+            colShiftY = ptrColProx * pointer.vy * 0.75 + parity * 1.4 * colSortMix;
+            keyWavePhase = t * 1.2 + ptrColProx * 4.2;
+            keyWaveAmp = 0.14 + ptrColProx * 0.25;
+          }
+
+          // Tactile pointer combing influence in all modes
+          if (mode !== 'sculpt' && ptrColProx > 0.015) {
+            colShiftY += ptrColProx * (pointer.vy * 0.48 + parity * 3.2);
+            keyWavePhase += ptrColProx * 2.4;
+            colSortMix = Math.min(1.0, Math.max(0.06, colSortMix + ptrColProx * 0.15));
+          }
+
+          // Step 2A: Gather horizontal slice luminance & average RGB down column c
+          let activeRows = 0;
+          const colThresh = Math.max(
+            0.02,
+            baseThresh + 0.018 * parity * 0.5 + 0.016 * Math.sin(c * 1.35 + t * 1.1) - ptrColProx * 0.045
+          );
+
+          for (let y = 0; y < H; y++) {
+            const rowBase = y * W;
+            let sumR = 0;
+            let sumG = 0;
+            let sumB = 0;
+            let sumL = 0;
+            let sumK = 0;
+            let prot = 0;
+
+            for (let x = x0; x < x1; x++) {
+              const p = rowBase + x;
+              const p4 = p << 2;
+              sumR += srcBytes[p4];
+              sumG += srcBytes[p4 + 1];
+              sumB += srcBytes[p4 + 2];
+              sumL += srcLum[p];
+              sumK += srcWarmth[p];
+              prot |= stemProtect[p];
+            }
+
+            rowAvgR[y] = sumR * invW;
+            rowAvgG[y] = sumG * invW;
+            rowAvgB[y] = sumB * invW;
+            const avgL = prot ? 0 : sumL * invW;
+            rowLumBuf[y] = avgL;
+
+            const baseK = sumK * invW;
+            // Smooth traveling harmonic key modulation causes sorted bands to flow without popping
+            const waveMod = keyWaveAmp * Math.sin(y * 0.085 - keyWavePhase + c * 0.65);
+            rowKey[y] = (sortInvert ? (1.0 - baseK) : baseK) + waveMod;
+            sortedRowMap[y] = y;
+            if (avgL >= colThresh) activeRows++;
+          }
+
+          // Step 2B: Partition column into staggered woven luminance intervals & sort slices
+          if (activeRows >= 3 && colSortMix > 0.004) {
+            const stagger = (c * 17) % baseSpan;
+            const maxSpan = Math.max(8, Math.round(baseSpan + ptrColProx * 26));
+
+            let y = 0;
+            while (y < H) {
+              if (rowLumBuf[y] < colThresh) {
+                y++;
+                continue;
+              }
+
+              const iStart = y;
+              let count = 0;
+              while (y < H && rowLumBuf[y] >= colThresh) {
+                intervalIdx[count] = y;
+                intervalKeys[count] = rowKey[y];
+                count++;
+                y++;
+
+                // Staggered woven column lattice break (stable anchor, zero frame-pop!)
+                if (count >= maxSpan || ((y + stagger) % baseSpan === 0 && count >= 7)) {
+                  break;
+                }
+              }
+
+              if (count > 1) {
+                sortIndicesAsc(intervalIdx, intervalKeys, count);
+                for (let k = 0; k < count; k++) {
+                  const dstY = iStart + k;
+                  const sortedSrcY = intervalIdx[k];
+                  sortedRowMap[dstY] = dstY + (sortedSrcY - dstY) * colSortMix - colShiftY;
+                }
+              }
+            }
+          }
+
+          // Step 2C: Update per-pixel temporal inertia & render woven fluted column ribbons
+          const slatCohesion = colW > 2 ? 0.56 * colSortMix : 0.0;
+          const colContrast = 1.0 + parity * 0.038 * colSortMix;
+
+          for (let y = 0; y < H; y++) {
+            const dstRow = y * W;
+            const targetY = sortedRowMap[y];
+            const prevSmooth = smoothMapY[dstRow + x0];
+            const curSmooth = prevSmooth + (targetY - prevSmooth) * inertiaLerp;
+
+            // Store smoothed row coordinate across column width
+            for (let x = x0; x < x1; x++) {
+              smoothMapY[dstRow + x] = curSmooth;
+            }
+
+            if (rowLumBuf[y] < colThresh && Math.abs(curSmooth - y) < 0.35) {
+              continue;
+            }
+
+            const clampY = curSmooth < 0 ? 0 : curSmooth >= H - 1.001 ? H - 1.001 : curSmooth;
+            const my0 = clampY | 0;
+            const my1 = my0 + 1;
+            const fy = clampY - my0;
+            const invFy = 1.0 - fy;
+
+            const rowA = my0 * W;
+            const rowB = my1 * W;
+
+            const bandR = rowAvgR[my0] * invFy + rowAvgR[my1] * fy;
+            const bandG = rowAvgG[my0] * invFy + rowAvgG[my1] * fy;
+            const bandB = rowAvgB[my0] * invFy + rowAvgB[my1] * fy;
+
+            const shimmer = colContrast * (1.0 + 0.07 * colSortMix * Math.sin(y * 0.095 - t * 2.4 + c * 0.9));
+
+            for (let x = x0; x < x1; x++) {
+              const dstIdx = dstRow + x;
+              if (stemProtect[dstIdx]) continue;
+
+              const pA = (rowA + x) << 2;
+              const pB = (rowB + x) << 2;
+
+              let r = srcBytes[pA] * invFy + srcBytes[pB] * fy;
+              let g = srcBytes[pA + 1] * invFy + srcBytes[pB + 1] * fy;
+              let b = srcBytes[pA + 2] * invFy + srcBytes[pB + 2] * fy;
+
+              if (slatCohesion > 0) {
+                r += (bandR - r) * slatCohesion;
+                g += (bandG - g) * slatCohesion;
+                b += (bandB - b) * slatCohesion;
+
+                // Crisp vertical fluted-glass seam definition between adjacent columns
+                if (x === x0) {
+                  r *= 1.08;
+                  g *= 1.07;
+                  b *= 1.05;
+                } else if (x === x1 - 1) {
+                  r *= 0.88;
+                  g *= 0.87;
+                  b *= 0.89;
+                }
+              }
+
+              r = Math.min(255, r * shimmer);
+              g = Math.min(255, g * shimmer);
+              b = Math.min(255, b * shimmer);
+
+              outPixels32[dstIdx] =
+                (255 << 24) |
+                ((b | 0) << 16) |
+                ((g | 0) << 8) |
+                (r | 0);
+            }
+          }
+        }
+
+        // -----------------------------------------------------------------------
+        // PASS 3: AUTHENTIC 1PX CROWN & HANGING STAMEN BRISTLE PIXEL SORTING
+        // (Straddles faint outer hair threshold & bright column edge so delicate
+        //  1px glowing filaments feather organically at top crown & bottom tips!)
+        // -----------------------------------------------------------------------
+        if (colW >= 3 && masterMix > 0.06) {
+          const edgeThresh = Math.max(0.09, baseThresh * 0.85);
+          const hairThresh = Math.max(0.018, baseThresh * 0.18);
+          const thermalBoost = mode === 'thermal' ? 1.85 : 1.0;
+
+          for (let x = 0; x < W; x++) {
+            const pulse = 0.52 + 0.48 * Math.sin(t * 2.15 + x * 0.47 + Math.cos(x * 0.13 - t * 0.9) * 2.0);
+            const maxOuter = Math.round((6 + 18 * pulse) * masterMix * thermalBoost);
+            if (maxOuter < 3) continue;
+
+            for (let y = 18; y < H - 22; y++) {
+              const idx = y * W + x;
+              if (stemProtect[idx]) continue;
+
+              const lumHere = srcLum[idx];
+              if (lumHere < edgeThresh) continue;
+
+              const lumAbove = srcLum[(y - 3) * W + x];
+              const lumBelow = srcLum[(y + 3) * W + x];
+
+              // Upper crown bristle: straddle faint outer wisps [y - outer .. y + inner] sorted dark->bright
+              if (lumAbove < edgeThresh * 0.65) {
+                let topY = y;
+                const limitTop = Math.max(2, y - maxOuter);
+                while (topY > limitTop && srcLum[(topY - 1) * W + x] >= hairThresh) {
+                  topY--;
+                }
+                // Also allow subtle 1px spark extension on bright crown peaks
+                topY = Math.max(2, Math.min(topY, y - ((maxOuter * 0.45) | 0)));
+                const botY = Math.min(H - 2, y + 8);
+                const count = botY - topY + 1;
+
+                if (count > 3) {
+                  for (let k = 0; k < count; k++) {
+                    const pIdx = (topY + k) * W + x;
+                    const px32 = outPixels32[pIdx];
+                    bristleIdx[k] = px32;
+                    const r = px32 & 0xFF;
+                    const g = (px32 >>> 8) & 0xFF;
+                    const b = (px32 >>> 16) & 0xFF;
+                    bristleKeys[k] = 0.35 * r + 0.5 * g + 0.15 * b;
+                  }
+                  sortIndicesAsc(bristleIdx, bristleKeys, count);
+                  for (let k = 0; k < count; k++) {
+                    outPixels32[(topY + k) * W + x] = bristleIdx[k];
+                  }
+                }
+                y = botY + 2;
+              }
+              // Lower fringe & hanging golden anther droplets: straddle [y - inner .. y + outer] bright->dark
+              else if (lumBelow < edgeThresh * 0.65) {
+                const topY = Math.max(2, y - 6);
+                let botY = y;
+                const limitBot = Math.min(H - 2, y + Math.round(maxOuter * 0.85));
+                while (botY < limitBot && !stemProtect[(botY + 1) * W + x] && srcLum[(botY + 1) * W + x] >= hairThresh * 0.8) {
+                  botY++;
+                }
+                botY = Math.min(H - 2, Math.max(botY, y + ((maxOuter * 0.38) | 0)));
+                const count = botY - topY + 1;
+
+                if (count > 3) {
+                  let hitStem = false;
+                  for (let k = 0; k < count; k++) {
+                    const pIdx = (topY + k) * W + x;
+                    if (stemProtect[pIdx]) {
+                      hitStem = true;
+                      break;
+                    }
+                    const px32 = outPixels32[pIdx];
+                    bristleIdx[k] = px32;
+                    const r = px32 & 0xFF;
+                    const g = (px32 >>> 8) & 0xFF;
+                    const b = (px32 >>> 16) & 0xFF;
+                    bristleKeys[k] = -(0.35 * r + 0.5 * g + 0.15 * b);
+                  }
+                  if (!hitStem) {
+                    sortIndicesAsc(bristleIdx, bristleKeys, count);
+                    for (let k = 0; k < count; k++) {
+                      outPixels32[(topY + k) * W + x] = bristleIdx[k];
+                    }
+                  }
+                }
+                y = botY + 3;
+              }
+            }
+          }
+        }
+
+        ctx.putImageData(outImageData, 0, 0);
+
+        // -----------------------------------------------------------------------
+        // PASS 4: SUBTLE WARM PHOTOGRAPHIC HALATION BLOOM
+        // -----------------------------------------------------------------------
+        if (masterMix > 0.05) {
+          bloomCtx.clearRect(0, 0, bloomCanvas.width, bloomCanvas.height);
+          bloomCtx.filter = 'blur(4px)';
+          bloomCtx.drawImage(artCanvas, 0, 0, bloomCanvas.width, bloomCanvas.height);
+
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          ctx.globalAlpha = 0.16;
+          ctx.drawImage(bloomCanvas, 0, 0, W, H);
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // 6. UI BINDINGS, POINTER EVENTS, CUSTOM IMAGE UPLOAD & SHORTCUTS
+      // =========================================================================
+      const slMix = document.getElementById('slMix');
+      const slCol = document.getElementById('slCol');
+      const slThresh = document.getElementById('slThresh');
+      const slSpan = document.getElementById('slSpan');
+      const slSpeed = document.getElementById('slSpeed');
+
+      const valMix = document.getElementById('valMix');
+      const valCol = document.getElementById('valCol');
+      const valThresh = document.getElementById('valThresh');
+      const valSpan = document.getElementById('valSpan');
+      const valSpeed = document.getElementById('valSpeed');
+
+      const statCols = document.getElementById('statCols');
+      const statFps = document.getElementById('statFps');
+      const btnPlay = document.getElementById('btnPlay');
+      const liveDot = document.getElementById('liveDot');
+      const btnCollapse = document.getElementById('btnCollapse');
+      const panelBody = document.getElementById('panelBody');
+      const btnZen = document.getElementById('btnZen');
+      const btnSnap = document.getElementById('btnSnap');
+      const btnResetFlower = document.getElementById('btnResetFlower');
+      const fileInput = document.getElementById('fileInput');
+      const dropOverlay = document.getElementById('dropOverlay');
+      const modeBtns = document.querySelectorAll('.mode-btn');
+      const hintBanner = document.getElementById('hintBanner');
+
+      function updateTelemetryCols() {
+        const cols = Math.ceil(W / params.colWidth);
+        statCols.textContent = `${cols} COLS`;
+      }
+
+      slMix.addEventListener('input', () => {
+        params.sortMix = Number(slMix.value) / 100;
+        valMix.textContent = `${slMix.value}%`;
+      });
+
+      slCol.addEventListener('input', () => {
+        params.colWidth = Number(slCol.value);
+        valCol.textContent = `${params.colWidth} px`;
+        updateTelemetryCols();
+      });
+
+      slThresh.addEventListener('input', () => {
+        params.threshold = Number(slThresh.value) / 100;
+        valThresh.textContent = params.threshold.toFixed(2);
+      });
+
+      slSpan.addEventListener('input', () => {
+        params.intervalSpan = Number(slSpan.value);
+        valSpan.textContent = `${params.intervalSpan} px`;
+      });
+
+      slSpeed.addEventListener('input', () => {
+        params.speed = Number(slSpeed.value) / 100;
+        valSpeed.textContent = `${params.speed.toFixed(1)}×`;
+      });
+
+      function setMode(newMode) {
+        params.mode = newMode;
+        modeBtns.forEach((b) => {
+          b.classList.toggle('active', b.dataset.mode === newMode);
+        });
+      }
+
+      modeBtns.forEach((btn) => {
+        btn.addEventListener('click', () => setMode(btn.dataset.mode));
+      });
+
+      function togglePlay() {
+        params.playing = !params.playing;
+        btnPlay.textContent = params.playing ? 'Pause' : 'Play';
+        liveDot.className = params.playing
+          ? 'w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]'
+          : 'w-1.5 h-1.5 rounded-full bg-white/30';
+      }
+
+      btnPlay.addEventListener('click', togglePlay);
+
+      let collapsed = false;
+      btnCollapse.addEventListener('click', () => {
+        collapsed = !collapsed;
+        panelBody.classList.toggle('hidden', collapsed);
+        btnCollapse.textContent = collapsed ? '+' : '–';
+      });
+
+      function toggleZen() {
+        document.body.classList.toggle('zen-mode');
+      }
+
+      btnZen.addEventListener('click', toggleZen);
+
+      function saveSnapshot() {
+        const link = document.createElement('a');
+        link.download = `botanical-pixel-sort-${Date.now()}.png`;
+        link.href = artCanvas.toDataURL('image/png');
+        link.click();
+      }
+
+      btnSnap.addEventListener('click', saveSnapshot);
+
+      // Pointer tracking on canvas
+      function handlePointerMove(clientX, clientY) {
+        const rect = artCanvas.getBoundingClientRect();
+        const nx = ((clientX - rect.left) / rect.width) * W;
+        const ny = ((clientY - rect.top) / rect.height) * H;
+        if (nx >= 0 && nx <= W && ny >= 0 && ny <= H) {
+          pointer.vx = Math.max(-28, Math.min(28, nx - pointer.x));
+          pointer.vy = Math.max(-28, Math.min(28, ny - pointer.y));
+          pointer.x = nx;
+          pointer.y = ny;
+          pointer.active = true;
+          pointer.energy = 1.0;
+        }
+      }
+
+      artCanvas.addEventListener('pointermove', (e) => {
+        handlePointerMove(e.clientX, e.clientY);
+      });
+      artCanvas.addEventListener('pointerdown', (e) => {
+        handlePointerMove(e.clientX, e.clientY);
+        pointer.vy += 12;
+      });
+      artCanvas.addEventListener('pointerleave', () => {
+        pointer.active = false;
+      });
+
+      // Load Custom Image File
+      function loadUserImageFile(file) {
+        if (!file || !file.type.startsWith('image/')) return;
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          isCustomImage = true;
+          stemProtect.fill(0);
+          srcCtx.fillStyle = '#000000';
+          srcCtx.fillRect(0, 0, W, H);
+
+          const scale = Math.min(W / img.width, H / img.height);
+          const dw = img.width * scale;
+          const dh = img.height * scale;
+          const dx = (W - dw) * 0.5;
+          const dy = (H - dh) * 0.5;
+          srcCtx.drawImage(img, dx, dy, dw, dh);
+          cacheSourceBuffer();
+          URL.revokeObjectURL(url);
+          btnResetFlower.classList.remove('hidden');
+        };
+        img.src = url;
+      }
+
+      fileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) {
+          loadUserImageFile(e.target.files[0]);
+          fileInput.value = '';
+        }
+      });
+
+      btnResetFlower.addEventListener('click', () => {
+        buildBotanicalSpecimen();
+        btnResetFlower.classList.add('hidden');
+      });
+
+      // Drag & Drop support anywhere on window
+      window.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropOverlay.classList.add('active');
+      });
+      window.addEventListener('dragleave', (e) => {
+        if (e.relatedTarget === null) {
+          dropOverlay.classList.remove('active');
+        }
+      });
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropOverlay.classList.remove('active');
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+          loadUserImageFile(e.dataTransfer.files[0]);
+        }
+      });
+
+      // Keyboard Shortcuts
+      window.addEventListener('keydown', (e) => {
+        if (e.target.tagName === 'INPUT') return;
+        const k = e.key.toLowerCase();
+        if (e.code === 'Space') {
+          e.preventDefault();
+          togglePlay();
+        } else if (k === 'h') {
+          toggleZen();
+        } else if (k === 's') {
+          saveSnapshot();
+        } else if (k === '1') {
+          setMode('cascade');
+        } else if (k === '2') {
+          setMode('breathe');
+        } else if (k === '3') {
+          setMode('thermal');
+        } else if (k === '4') {
+          setMode('sculpt');
+        }
+      });
+
+      // Fade subtle pointer hint after 7s
+      setTimeout(() => {
+        if (hintBanner) hintBanner.style.opacity = '0';
+      }, 7000);
+
+      // =========================================================================
+      // 7. INITIALIZE SPECIMEN & LAUNCH 60FPS ANIMATION LOOP
+      // =========================================================================
+      buildBotanicalSpecimen();
+      updateTelemetryCols();
+
+      let lastTS = performance.now();
+      let fpsAccum = 0;
+      let fpsFrames = 0;
+
+      function loop(now) {
+        const rawDt = (now - lastTS) / 1000;
+        lastTS = now;
+        const dt = Math.min(0.05, Math.max(0.001, rawDt));
+
+        renderFrame(dt);
+
+        fpsAccum += rawDt;
+        fpsFrames++;
+        if (fpsAccum >= 0.5) {
+          const fps = Math.round(fpsFrames / fpsAccum);
+          statFps.textContent = `${fps} FPS`;
+          fpsAccum = 0;
+          fpsFrames = 0;
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

@@ -8,7 +8,10 @@
     />
     <meta name="theme-color" content="#080809" />
     <title>TOLIS — GLASS TREE</title>
-    <meta name="description" content="A luminous glass ribbon tree in a field of stars" />
+    <meta
+      name="description"
+      content="A luminous glass ribbon tree in a field of stars"
+    />
     <link
       rel="icon"
       type="image/svg+xml"
@@ -2004,8 +2007,8 @@
             ctx.fillStyle = "#000";
             ctx.fillRect(0, 0, width, height);
 
-            const treeHeight = Math.min(height * 0.82, width * 1.22);
-            const treeWidth = Math.min(width * 0.9, treeHeight * 0.82);
+            const treeHeight = Math.min(height * 0.86, width * 1.22);
+            const treeWidth = Math.min(width * 0.86, treeHeight * 0.8);
             const centerX = width * 0.5;
             const topY = (height - treeHeight) * 0.5 + treeHeight * 0.04;
             const loops = 7.6;
@@ -2021,7 +2024,7 @@
                 y:
                   topY +
                   t * treeHeight +
-                  Math.cos(angle) * (treeHeight / loops) * 0.12,
+                  Math.cos(angle) * (treeHeight / loops) * 0.1,
                 t,
                 angle,
                 radius,
@@ -2029,23 +2032,17 @@
             }
 
             for (let i = 0; i < points.length; i++) {
-              const before = points[Math.max(0, i - 1)];
-              const after = points[Math.min(points.length - 1, i + 1)];
-              const dx = after.x - before.x;
-              const dy = after.y - before.y;
-              const length = Math.hypot(dx, dy) || 1;
               const halfWidth =
                 (treeHeight / loops) * 0.24 * (0.32 + points[i].t * 0.68);
-              points[i].nx = -dy / length;
-              points[i].ny = dx / length;
               points[i].halfWidth = halfWidth;
-              points[i].left = {
-                x: points[i].x + points[i].nx * halfWidth,
-                y: points[i].y + points[i].ny * halfWidth,
+              const edgeShift = Math.cos(points[i].angle) * halfWidth * 0.14;
+              points[i].upper = {
+                x: points[i].x + edgeShift,
+                y: points[i].y - halfWidth,
               };
-              points[i].right = {
-                x: points[i].x - points[i].nx * halfWidth,
-                y: points[i].y - points[i].ny * halfWidth,
+              points[i].lower = {
+                x: points[i].x - edgeShift,
+                y: points[i].y + halfWidth,
               };
             }
 
@@ -2056,11 +2053,11 @@
             ribbon.addColorStop(1, "rgba(205,205,215,0.16)");
             ctx.beginPath();
             points.forEach((point, index) => {
-              if (index === 0) ctx.moveTo(point.left.x, point.left.y);
-              else ctx.lineTo(point.left.x, point.left.y);
+              if (index === 0) ctx.moveTo(point.upper.x, point.upper.y);
+              else ctx.lineTo(point.upper.x, point.upper.y);
             });
             for (let i = points.length - 1; i >= 0; i--) {
-              ctx.lineTo(points[i].right.x, points[i].right.y);
+              ctx.lineTo(points[i].lower.x, points[i].lower.y);
             }
             ctx.closePath();
             ctx.fillStyle = ribbon;
@@ -2071,7 +2068,7 @@
             for (let edge = 0; edge < 2; edge++) {
               ctx.beginPath();
               points.forEach((point, index) => {
-                const side = edge === 0 ? point.left : point.right;
+                const side = edge === 0 ? point.upper : point.lower;
                 if (index === 0) ctx.moveTo(side.x, side.y);
                 else ctx.lineTo(side.x, side.y);
               });
@@ -2079,7 +2076,7 @@
                 edge === 0
                   ? "rgba(255,255,255,0.78)"
                   : "rgba(220,220,230,0.4)";
-              ctx.lineWidth = 0.85;
+              ctx.lineWidth = 1;
               ctx.stroke();
             }
 
@@ -2087,8 +2084,8 @@
               ctx.beginPath();
               points.forEach((point, index) => {
                 const offset = (line / 3) * point.halfWidth;
-                const x = point.x + point.nx * offset;
-                const y = point.y + point.ny * offset;
+                const x = point.x - Math.cos(point.angle) * offset * 0.14;
+                const y = point.y + offset;
                 if (index === 0) ctx.moveTo(x, y);
                 else ctx.lineTo(x, y);
               });
@@ -2104,12 +2101,12 @@
               const point = points[i];
               ctx.beginPath();
               ctx.moveTo(
-                point.x - point.nx * point.halfWidth * 0.76,
-                point.y - point.ny * point.halfWidth * 0.76,
+                point.x + Math.cos(point.angle) * point.halfWidth * 0.12,
+                point.y - point.halfWidth * 0.76,
               );
               ctx.lineTo(
-                point.x + point.nx * point.halfWidth * 0.76,
-                point.y + point.ny * point.halfWidth * 0.76,
+                point.x - Math.cos(point.angle) * point.halfWidth * 0.12,
+                point.y + point.halfWidth * 0.76,
               );
               ctx.strokeStyle = "rgba(255,255,255,0.12)";
               ctx.lineWidth = 0.5;
@@ -2119,13 +2116,13 @@
             for (let i = 0; i < 220; i++) {
               const index = 32 + ((i * 173) % (steps - 64));
               const point = points[index];
-              const offset = (Math.sin(i * 91.7) * 0.72) * point.halfWidth;
+              const offset = Math.sin(i * 91.7) * 0.72 * point.halfWidth;
               const pulse = 0.35 + 0.65 * Math.sin(time * 0.0012 + i * 2.3);
               ctx.fillStyle = `rgba(255,255,255,${0.12 + pulse * 0.7})`;
               ctx.beginPath();
               ctx.arc(
-                point.x + point.nx * offset,
-                point.y + point.ny * offset,
+                point.x - Math.cos(point.angle) * offset * 0.14,
+                point.y + offset,
                 i % 9 === 0 ? 1.25 : 0.65,
                 0,
                 Math.PI * 2,
@@ -2136,8 +2133,10 @@
             const ornamentTs = [0.15, 0.22, 0.3, 0.37, 0.45, 0.52, 0.6, 0.68, 0.75, 0.82, 0.89, 0.95];
             ornamentTs.forEach((t, index) => {
               const point = points[Math.round(t * steps)];
-              const x = point.x + point.nx * point.halfWidth * 1.2;
-              const y = point.y + point.ny * point.halfWidth * 1.2;
+              const x =
+                point.x +
+                Math.sign(Math.sin(point.angle)) * point.halfWidth * 1.15;
+              const y = point.y + Math.cos(point.angle) * point.halfWidth * 0.55;
               const radius = treeHeight * (0.023 + (1 - t) * 0.014);
               drawGlassSphere(x, y, radius, index + 3, time);
             });

@@ -105,21 +105,6 @@
         width: 100%;
         height: 100%;
         z-index: 1;
-        transform-origin: center;
-        backface-visibility: visible;
-      }
-
-      #scene-canvas.tree-rotating {
-        animation: tree-yaw 20s linear infinite;
-      }
-
-      @keyframes tree-yaw {
-        from {
-          transform: perspective(1200px) rotateY(0deg);
-        }
-        to {
-          transform: perspective(1200px) rotateY(360deg);
-        }
       }
 
       #snow-canvas {
@@ -1733,6 +1718,7 @@
           );
 
           const drawItems = [];
+          let cachedTreeWidth = 0;
 
           function resetSnow() {
             const count = clamp(Math.round((width * height) / 6000), 70, 180);
@@ -2056,8 +2042,17 @@
             ctx.fill();
           }
 
-          function drawGlassSphere(x, y, radius, seed, time, rotation = 0) {
+          function drawGlassSphere(
+            x,
+            y,
+            radius,
+            seed,
+            time,
+            rotation = 0,
+            opacity = 1,
+          ) {
             ctx.save();
+            ctx.globalAlpha *= opacity;
             ctx.translate(x, y);
             ctx.rotate(rotation);
             const cx = 0;
@@ -2237,7 +2232,7 @@
           let ornaments = null;
           let lastOrbitTime = null;
 
-          function drawOrnaments(time) {
+          function drawOrnaments(time, depthLayer = null) {
             if (!treePoints) return;
             if (ornaments === null) {
               lastOrbitTime = time;
@@ -2277,6 +2272,12 @@
               const after = treePoints[pathIndex + 1];
               const point = {
                 angle: lerp(before.angle, after.angle, fraction),
+                depth: lerp(before.depth, after.depth, fraction),
+                perspective: lerp(
+                  before.perspective,
+                  after.perspective,
+                  fraction,
+                ),
                 upper: {
                   x: lerp(before.upper.x, after.upper.x, fraction),
                   y: lerp(before.upper.y, after.upper.y, fraction),
@@ -2286,7 +2287,17 @@
                   y: lerp(before.lower.y, after.lower.y, fraction),
                 },
               };
-              const radius = cachedTreeHeight * (0.019 + t * 0.026);
+              if (
+                depthLayer &&
+                ((depthLayer === "back" && point.depth >= 0) ||
+                  (depthLayer === "front" && point.depth < 0))
+              ) {
+                return;
+              }
+              const radius =
+                cachedTreeHeight *
+                (0.019 + t * 0.026) *
+                point.perspective;
               const side = ornament.side;
               const outer = side > 0 ? point.upper : point.lower;
               const inner = side > 0 ? point.lower : point.upper;
@@ -2314,6 +2325,11 @@
               };
               const x = edge.x + side * (1 - 2 * insideMix) * radius * 0.28;
               const rotation = phase * side;
+              const opacity = clamp(
+                0.82 + (point.depth / cachedTreeWidth) * 0.22,
+                0.68,
+                0.94,
+              );
               const ornamentTime = sceneMode === "flow" ? time : 0;
               drawGlassSphere(
                 x,
@@ -2322,22 +2338,26 @@
                 ornament.seed,
                 ornamentTime,
                 rotation,
+                opacity,
               );
             });
           }
 
           function setMode(mode) {
+            if (sceneMode !== mode && (sceneMode === "rotate" || mode === "rotate")) {
+              sceneCache = null;
+            }
             sceneMode = mode;
             lastOrbitTime = performance.now();
             previousSnowTime = lastOrbitTime;
           }
 
           function render() {
-            if (sceneCache) {
+            const time = performance.now();
+            if (sceneCache && sceneMode !== "rotate") {
               ctx.save();
               ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
               ctx.drawImage(sceneCache, 0, 0, width, height);
-              const time = performance.now();
               drawOrnaments(time);
               ctx.restore();
               drawSnow(time, sceneMode !== "still");
@@ -2345,11 +2365,15 @@
             }
 
             const displayCtx = ctx;
-            sceneCache = document.createElement("canvas");
-            sceneCache.width = canvas.width;
-            sceneCache.height = canvas.height;
-            ctx = sceneCache.getContext("2d", { alpha: false });
-            const time = performance.now();
+            const cacheScene = sceneMode !== "rotate";
+            if (cacheScene) {
+              sceneCache = document.createElement("canvas");
+              sceneCache.width = canvas.width;
+              sceneCache.height = canvas.height;
+              ctx = sceneCache.getContext("2d", { alpha: false });
+            } else {
+              sceneCache = null;
+            }
             ctx.save();
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.fillStyle = "#000";
@@ -2359,6 +2383,7 @@
             const treeWidth = Math.min(width * 0.86, treeHeight * 0.8);
             const centerX = width * 0.5;
             const topY = (height - treeHeight) * 0.5 + treeHeight * 0.04;
+            cachedTreeWidth = treeWidth;
             const loops = 7.75;
             const steps = 300;
             const points = [];
@@ -2367,24 +2392,32 @@
 
             for (let i = 0; i <= steps; i++) {
               const t = i / steps;
+              const spin = sceneMode === "rotate" ? time * 0.00028 : 0;
               const angle =
                 t * loops * Math.PI * 2 + Math.sin(t * Math.PI * 2) * 0.12;
+              const viewAngle = angle + spin;
               const radius =
                 treeWidth *
                 0.49 *
                 Math.pow(t, 0.9) *
-                (1 + Math.sin(angle * 2.1) * 0.025);
-              const depth = Math.cos(angle) * radius;
+                (1 + Math.sin(viewAngle * 2.1) * 0.025);
+              const depth = Math.cos(viewAngle) * radius;
+              const perspective = 1 / (1 - (depth / treeWidth) * 0.26);
+              const baseY = topY + t * treeHeight;
               points.push({
-                x: centerX + Math.sin(angle) * radius,
+                x: centerX + Math.sin(viewAngle) * radius * perspective,
                 y:
-                  topY +
-                  t * treeHeight +
-                  Math.cos(angle) * (treeHeight / loops) * 0.27,
+                  height * 0.5 +
+                  (baseY - height * 0.5) * perspective +
+                  Math.cos(viewAngle) *
+                    (treeHeight / loops) *
+                    0.27 *
+                    perspective,
                 t,
-                angle,
+                angle: viewAngle,
                 radius,
                 depth,
+                perspective,
               });
             }
 
@@ -2393,7 +2426,8 @@
                 (treeHeight / loops) *
                 0.43 *
                 (0.48 + points[i].t * 0.52) *
-                Math.min(1, points[i].t / 0.11, (1 - points[i].t) / 0.075);
+                Math.min(1, points[i].t / 0.11, (1 - points[i].t) / 0.075) *
+                points[i].perspective;
               points[i].halfWidth = halfWidth;
               const edgeShift = Math.sin(points[i].angle) * halfWidth * 0.6;
               points[i].upper = {
@@ -2434,6 +2468,7 @@
             }
             ribbonItems.sort((a, b) => a.z - b.z);
 
+            if (sceneMode === "rotate") drawOrnaments(time, "back");
             ctx.lineCap = "round";
             ctx.lineJoin = "round";
             for (const item of ribbonItems) {
@@ -2526,6 +2561,7 @@
               ctx.stroke();
             }
 
+            if (sceneMode === "rotate") drawOrnaments(time, "front");
             const starRadius = treeHeight * 0.073;
             const starY = Math.max(
               starRadius * 1.25,
@@ -2533,11 +2569,16 @@
             );
             drawTreeStar(centerX, starY, starRadius);
             ctx.restore();
-            ctx = displayCtx;
+            if (cacheScene) {
+              ctx = displayCtx;
+              ctx.save();
+              ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+              ctx.drawImage(sceneCache, 0, 0, width, height);
+              ctx.restore();
+            }
             ctx.save();
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.drawImage(sceneCache, 0, 0, width, height);
-            drawOrnaments(time);
+            if (sceneMode !== "rotate") drawOrnaments(time);
             ctx.restore();
             drawSnow(time, sceneMode !== "still");
           }
@@ -3115,7 +3156,6 @@
 
         function setSceneMode(mode) {
           renderer.setMode(mode);
-          canvas.classList.toggle("tree-rotating", mode === "rotate");
           modeButtons.forEach((button) => {
             button.setAttribute(
               "aria-pressed",

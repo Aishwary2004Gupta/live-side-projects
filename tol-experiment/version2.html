@@ -1923,8 +1923,8 @@
                     ? radius * 0.025
                     : radius * 0.08;
               ctx.beginPath();
-              for (let step = 0; step <= 48; step++) {
-                const u = (step / 48) * 2 - 1;
+              for (let step = 0; step <= 32; step++) {
+                const u = (step / 32) * 2 - 1;
                 const arc = Math.sqrt(Math.max(0.06, 1 - (band * 0.23) ** 2));
                 const lineX = x + u * radius * arc;
                 const lineY =
@@ -2030,11 +2030,38 @@
             ctx.restore();
           }
 
+          const ornamentStarts = [
+            0.15, 0.22, 0.3, 0.37, 0.45, 0.52,
+            0.6, 0.68, 0.75, 0.82, 0.89, 0.95,
+          ];
+          let treePoints = null;
+          let cachedTreeHeight = 0;
+
+          function drawOrnaments(time) {
+            if (!treePoints) return;
+            const loopStart = 0.17;
+            const loopLength = 1 - loopStart;
+            const travel = (time * 0.000025) % loopLength;
+            ornamentStarts.forEach((start, index) => {
+              const t =
+                loopStart +
+                ((start - loopStart - travel + loopLength) % loopLength);
+              const point = treePoints[Math.round(t * (treePoints.length - 1))];
+              const radius = cachedTreeHeight * (0.019 + t * 0.026);
+              const side = index % 2 === 0 ? 1 : -1;
+              const edge =
+                Math.sin(point.angle) * side >= 0 ? point.upper : point.lower;
+              const x = edge.x + side * radius * 0.68;
+              drawGlassSphere(x, edge.y, radius, index + 3, time);
+            });
+          }
+
           function render() {
             if (sceneCache) {
               ctx.save();
               ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
               ctx.drawImage(sceneCache, 0, 0, width, height);
+              drawOrnaments(performance.now());
               ctx.restore();
               return;
             }
@@ -2057,6 +2084,8 @@
             const loops = 7.75;
             const steps = 300;
             const points = [];
+            treePoints = points;
+            cachedTreeHeight = treeHeight;
 
             for (let i = 0; i <= steps; i++) {
               const t = i / steps;
@@ -2216,18 +2245,6 @@
               ctx.stroke();
             }
 
-            const ornamentTs = [0.15, 0.22, 0.3, 0.37, 0.45, 0.52, 0.6, 0.68, 0.75, 0.82, 0.89, 0.95];
-            ornamentTs.forEach((t, index) => {
-              const point = points[Math.round(t * steps)];
-              const x =
-                point.x +
-                Math.sign(Math.sin(point.angle)) * point.halfWidth * 1.15;
-              const y =
-                point.y + Math.cos(point.angle) * point.halfWidth * 0.4;
-              const radius = treeHeight * (0.019 + t * 0.026);
-              drawGlassSphere(x, y, radius, index + 3, time);
-            });
-
             const starRadius = treeHeight * 0.073;
             const starY = Math.max(
               starRadius * 1.25,
@@ -2239,6 +2256,7 @@
             ctx.save();
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.drawImage(sceneCache, 0, 0, width, height);
+            drawOrnaments(time);
             ctx.restore();
           }
 

@@ -1608,6 +1608,8 @@
           let width = 1;
           let height = 1;
           let dpr = 1;
+          let snowflakes = [];
+          let previousSnowTime = null;
           let projector = createProjector(
             width,
             height,
@@ -1616,6 +1618,53 @@
           );
 
           const drawItems = [];
+
+          function resetSnow() {
+            const count = clamp(Math.round((width * height) / 6000), 70, 180);
+            snowflakes = Array.from({ length: count }, () => ({
+              x: Math.random() * width,
+              y: Math.random() * height,
+              radius: 0.6 + Math.random() * 1.7,
+              speed: 20 + Math.random() * 42,
+              drift: -9 + Math.random() * 18,
+              sway: 3 + Math.random() * 10,
+              phase: Math.random() * Math.PI * 2,
+              opacity: 0.25 + Math.random() * 0.55,
+            }));
+            previousSnowTime = null;
+          }
+
+          function drawSnow(time) {
+            const delta =
+              previousSnowTime === null
+                ? 0
+                : Math.min(0.05, Math.max(0, (time - previousSnowTime) / 1000));
+            previousSnowTime = time;
+
+            ctx.save();
+            ctx.fillStyle = "#fff";
+            for (const flake of snowflakes) {
+              flake.y += flake.speed * delta;
+              flake.x +=
+                (flake.drift +
+                  Math.sin(time * 0.0006 + flake.phase) * flake.sway) *
+                delta;
+              if (flake.y > height + flake.radius) {
+                flake.y = -flake.radius;
+                flake.x = Math.random() * width;
+              }
+              if (flake.x < -flake.radius) flake.x = width + flake.radius;
+              else if (flake.x > width + flake.radius) {
+                flake.x = -flake.radius;
+              }
+
+              ctx.globalAlpha = flake.opacity;
+              ctx.beginPath();
+              ctx.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+          }
 
           function resize(w, h) {
             width = Math.max(1, w);
@@ -1626,6 +1675,7 @@
             canvas.style.width = `${width}px`;
             canvas.style.height = `${height}px`;
             sceneCache = null;
+            resetSnow();
             projector = createProjector(
               width,
               height,
@@ -2035,28 +2085,55 @@
           }
 
           const ornamentStarts = [
-            0.15, 0.22, 0.3, 0.37, 0.45, 0.52,
-            0.6, 0.68, 0.75, 0.82, 0.89, 0.95,
+            0.2, 0.27, 0.34, 0.41, 0.48, 0.55,
+            0.62, 0.69, 0.76, 0.83, 0.9, 0.96,
           ];
           let treePoints = null;
           let cachedTreeHeight = 0;
+          let animationStartTime = null;
 
           function drawOrnaments(time) {
             if (!treePoints) return;
-            const loopStart = 0.17;
+            if (animationStartTime === null) animationStartTime = time;
+            const elapsed = time - animationStartTime;
+            const loopStart = 0.18;
             const loopLength = 1 - loopStart;
-            const travel = (time * 0.000025) % loopLength;
             ornamentStarts.forEach((start, index) => {
+              const progress = clamp((start - loopStart) / loopLength, 0, 1);
+              const phase =
+                Math.acos(progress * 2 - 1) + elapsed * 0.00008;
               const t =
                 loopStart +
-                ((start - loopStart - travel + loopLength) % loopLength);
-              const point = treePoints[Math.round(t * (treePoints.length - 1))];
+                loopLength * (0.5 + 0.5 * Math.cos(phase));
+              const pathPosition = Math.min(
+                treePoints.length - 1,
+                t * (treePoints.length - 1),
+              );
+              const pathIndex = Math.min(
+                treePoints.length - 2,
+                Math.floor(pathPosition),
+              );
+              const fraction = pathPosition - pathIndex;
+              const before = treePoints[pathIndex];
+              const after = treePoints[pathIndex + 1];
+              const point = {
+                angle: lerp(before.angle, after.angle, fraction),
+                upper: {
+                  x: lerp(before.upper.x, after.upper.x, fraction),
+                  y: lerp(before.upper.y, after.upper.y, fraction),
+                },
+                lower: {
+                  x: lerp(before.lower.x, after.lower.x, fraction),
+                  y: lerp(before.lower.y, after.lower.y, fraction),
+                },
+              };
               const radius = cachedTreeHeight * (0.019 + t * 0.026);
               const side = index % 2 === 0 ? 1 : -1;
-              const edge =
-                Math.sin(point.angle) * side >= 0 ? point.upper : point.lower;
-              const x = edge.x + side * radius * 0.68;
-              drawGlassSphere(x, edge.y, radius, index + 3, time);
+              const edge = side > 0 ? point.upper : point.lower;
+              const x = edge.x + side * radius * 0.28;
+              const rotation =
+                ((elapsed * 0.00016) % (Math.PI * 2)) * side;
+              drawGlassSphere(x, edge.y, radius, index + 3, time, rotation);
             });
           }
 
@@ -2065,7 +2142,9 @@
               ctx.save();
               ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
               ctx.drawImage(sceneCache, 0, 0, width, height);
-              drawOrnaments(performance.now());
+              const time = performance.now();
+              drawOrnaments(time);
+              drawSnow(time);
               ctx.restore();
               return;
             }
@@ -2261,6 +2340,7 @@
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.drawImage(sceneCache, 0, 0, width, height);
             drawOrnaments(time);
+            drawSnow(time);
             ctx.restore();
           }
 

@@ -99,9 +99,94 @@
       }
 
       #scene-canvas {
+        position: absolute;
+        inset: 0;
         display: block;
         width: 100%;
         height: 100%;
+        z-index: 1;
+        transform-origin: center;
+        backface-visibility: visible;
+      }
+
+      #scene-canvas.tree-rotating {
+        animation: tree-yaw 20s linear infinite;
+      }
+
+      @keyframes tree-yaw {
+        from {
+          transform: perspective(1200px) rotateY(0deg);
+        }
+        to {
+          transform: perspective(1200px) rotateY(360deg);
+        }
+      }
+
+      #snow-canvas {
+        position: absolute;
+        inset: 0;
+        display: block;
+        width: 100%;
+        height: 100%;
+        z-index: 2;
+        pointer-events: none;
+      }
+
+      .scene-mode-controls {
+        position: fixed;
+        top: 13px;
+        left: 13px;
+        z-index: 400;
+        display: flex;
+        gap: 14px;
+        pointer-events: auto;
+      }
+
+      .scene-mode-button {
+        appearance: none;
+        min-width: 88px;
+        height: 40px;
+        padding: 0 12px;
+        border: 1px solid rgba(220, 220, 228, 0.13);
+        background: rgba(0, 0, 0, 0.68);
+        color: rgba(225, 225, 232, 0.42);
+        font-family: "NeueBit", monospace;
+        font-size: 14px;
+        line-height: 1;
+        letter-spacing: 0.19em;
+        text-transform: uppercase;
+        cursor: pointer;
+        transition:
+          color 0.18s ease,
+          border-color 0.18s ease,
+          background-color 0.18s ease;
+      }
+
+      .scene-mode-button:hover,
+      .scene-mode-button:focus-visible {
+        color: rgba(255, 255, 255, 0.84);
+        border-color: rgba(240, 240, 248, 0.38);
+        outline: none;
+      }
+
+      .scene-mode-button[aria-pressed="true"] {
+        color: rgba(255, 255, 255, 0.78);
+        border-color: rgba(235, 235, 242, 0.29);
+      }
+
+      @media (max-width: 480px) {
+        .scene-mode-controls {
+          top: 10px;
+          left: 10px;
+          gap: 8px;
+        }
+
+        .scene-mode-button {
+          min-width: 76px;
+          height: 36px;
+          padding: 0 8px;
+          font-size: 12px;
+        }
       }
 
       .cursor-overlay {
@@ -229,6 +314,34 @@
         id="scene-canvas"
         aria-label="A luminous glass ribbon tree decorated with glass ornaments"
       ></canvas>
+      <canvas id="snow-canvas" aria-hidden="true"></canvas>
+
+      <nav class="scene-mode-controls" aria-label="Tree scene modes">
+        <button
+          class="scene-mode-button"
+          type="button"
+          data-scene-mode="still"
+          aria-pressed="true"
+        >
+          STILL
+        </button>
+        <button
+          class="scene-mode-button"
+          type="button"
+          data-scene-mode="rotate"
+          aria-pressed="false"
+        >
+          ROTATE
+        </button>
+        <button
+          class="scene-mode-button"
+          type="button"
+          data-scene-mode="flow"
+          aria-pressed="false"
+        >
+          FLOW
+        </button>
+      </nav>
 
       <div id="hud-root" class="hud">
         <div id="hud-brand" class="hud-brand">TOL.IS</div>
@@ -1602,12 +1715,14 @@
          * and glass marbles (filled patches, line-art, double rim, and arc+dot highlights)
          * onto a high-DPI 2D canvas using painter's depth sorting.
          */
-        function createRenderer(canvas, config = CONFIG) {
+        function createRenderer(canvas, snowCanvas, config = CONFIG) {
           let ctx = canvas.getContext("2d", { alpha: false });
+          const snowCtx = snowCanvas.getContext("2d");
           let sceneCache = null;
           let width = 1;
           let height = 1;
           let dpr = 1;
+          let sceneMode = "still";
           let snowflakes = [];
           let previousSnowTime = null;
           let projector = createProjector(
@@ -1634,15 +1749,17 @@
             previousSnowTime = null;
           }
 
-          function drawSnow(time) {
+          function drawSnow(time, moving) {
             const delta =
-              previousSnowTime === null
+              !moving || previousSnowTime === null
                 ? 0
                 : Math.min(0.05, Math.max(0, (time - previousSnowTime) / 1000));
             previousSnowTime = time;
 
-            ctx.save();
-            ctx.fillStyle = "#fff";
+            snowCtx.save();
+            snowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            snowCtx.clearRect(0, 0, width, height);
+            snowCtx.fillStyle = "#fff";
             for (const flake of snowflakes) {
               flake.y += flake.speed * delta;
               flake.x +=
@@ -1658,12 +1775,12 @@
                 flake.x = -flake.radius;
               }
 
-              ctx.globalAlpha = flake.opacity;
-              ctx.beginPath();
-              ctx.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
-              ctx.fill();
+              snowCtx.globalAlpha = flake.opacity;
+              snowCtx.beginPath();
+              snowCtx.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
+              snowCtx.fill();
             }
-            ctx.restore();
+            snowCtx.restore();
           }
 
           function resize(w, h) {
@@ -1674,6 +1791,10 @@
             canvas.height = Math.round(height * dpr);
             canvas.style.width = `${width}px`;
             canvas.style.height = `${height}px`;
+            snowCanvas.width = Math.round(width * dpr);
+            snowCanvas.height = Math.round(height * dpr);
+            snowCanvas.style.width = `${width}px`;
+            snowCanvas.style.height = `${height}px`;
             sceneCache = null;
             resetSnow();
             projector = createProjector(
@@ -2132,19 +2253,10 @@
             }
             const delta = Math.min(50, Math.max(0, time - lastOrbitTime));
             lastOrbitTime = time;
-            ornaments.forEach((ornament) => {
-              ornament.progress += delta / 48000;
-            });
-            const completed = ornaments.filter(
-              (ornament) => ornament.progress >= 1,
-            ).length;
-            ornaments = ornaments.filter((ornament) => ornament.progress < 1);
-            for (let i = 0; i < completed; i++) {
-              const seed = nextOrnamentSeed++;
-              ornaments.push({
-                progress: 0,
-                seed,
-                side: seed % 2 === 0 ? 1 : -1,
+            if (sceneMode === "flow") {
+              ornaments.forEach((ornament) => {
+                ornament.progress += delta / 48000;
+                if (ornament.progress >= 1) ornament.progress -= 1;
               });
             }
 
@@ -2203,8 +2315,22 @@
               };
               const x = edge.x + side * (1 - 2 * insideMix) * radius * 0.28;
               const rotation = phase * side;
-              drawGlassSphere(x, edge.y, radius, ornament.seed, time, rotation);
+              const ornamentTime = sceneMode === "flow" ? time : 0;
+              drawGlassSphere(
+                x,
+                edge.y,
+                radius,
+                ornament.seed,
+                ornamentTime,
+                rotation,
+              );
             });
+          }
+
+          function setMode(mode) {
+            sceneMode = mode;
+            lastOrbitTime = performance.now();
+            previousSnowTime = lastOrbitTime;
           }
 
           function render() {
@@ -2214,8 +2340,8 @@
               ctx.drawImage(sceneCache, 0, 0, width, height);
               const time = performance.now();
               drawOrnaments(time);
-              drawSnow(time);
               ctx.restore();
+              drawSnow(time, sceneMode !== "still");
               return;
             }
 
@@ -2413,13 +2539,14 @@
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.drawImage(sceneCache, 0, 0, width, height);
             drawOrnaments(time);
-            drawSnow(time);
             ctx.restore();
+            drawSnow(time, sceneMode !== "still");
           }
 
           return {
             resize,
             render,
+            setMode,
             screenToWorld,
           };
         }
@@ -2962,7 +3089,11 @@
         // MAIN
         // ============================================================
         const canvas = document.getElementById("scene-canvas");
+        const snowCanvas = document.getElementById("snow-canvas");
         const cursorOverlay = document.getElementById("cursor-overlay");
+        const modeButtons = Array.from(
+          document.querySelectorAll("[data-scene-mode]"),
+        );
         const soundBtn = document.getElementById("sound-toggle");
         const themeBtn = document.getElementById("theme-toggle");
         const shakeBtn = document.getElementById("shake-btn");
@@ -2979,9 +3110,27 @@
 
         const audio = createAudioEngine();
         const sim = createSimulation(CONFIG);
-        const renderer = createRenderer(canvas, CONFIG);
+        const renderer = createRenderer(canvas, snowCanvas, CONFIG);
         const soundControl = initSoundButton(soundBtn, audio);
         const cursorControl = initCursorOverlay(cursorOverlay);
+
+        function setSceneMode(mode) {
+          renderer.setMode(mode);
+          canvas.classList.toggle("tree-rotating", mode === "rotate");
+          modeButtons.forEach((button) => {
+            button.setAttribute(
+              "aria-pressed",
+              String(button.dataset.sceneMode === mode),
+            );
+          });
+        }
+
+        modeButtons.forEach((button) => {
+          button.addEventListener("click", () => {
+            setSceneMode(button.dataset.sceneMode);
+          });
+        });
+        setSceneMode("still");
 
         let currentTheme = "dark";
         let hudVisible = true;

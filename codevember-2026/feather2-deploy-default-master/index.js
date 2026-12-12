@@ -210,7 +210,7 @@ module.exports = function (options, modified, total, next) {
 				} else {
 					arguments.callee();
 				}
-			})();
+			})(); 
 		}
 	})();
 };

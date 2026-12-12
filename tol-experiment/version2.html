@@ -2084,25 +2084,48 @@
             ctx.restore();
           }
 
-          const ornamentStarts = [
-            0.2, 0.27, 0.34, 0.41, 0.48, 0.55,
-            0.62, 0.69, 0.76, 0.83, 0.9, 0.96,
-          ];
+          const initialOrnamentCount = 12;
           let treePoints = null;
           let cachedTreeHeight = 0;
-          let animationStartTime = null;
+          let ornaments = null;
+          let lastOrbitTime = null;
+          let spawnElapsed = 0;
+          let nextOrnamentSeed = 3;
 
           function drawOrnaments(time) {
             if (!treePoints) return;
-            if (animationStartTime === null) animationStartTime = time;
-            const elapsed = time - animationStartTime;
+            if (lastOrbitTime === null) {
+              lastOrbitTime = time;
+              ornaments = Array.from(
+                { length: initialOrnamentCount },
+                (_, index) => ({
+                  progress: index / initialOrnamentCount,
+                  seed: nextOrnamentSeed++,
+                  side: index % 2 === 0 ? 1 : -1,
+                }),
+              );
+            }
+            const delta = Math.min(50, Math.max(0, time - lastOrbitTime));
+            lastOrbitTime = time;
+            spawnElapsed += delta;
+            ornaments.forEach((ornament) => {
+              ornament.progress += delta / 48000;
+            });
+            ornaments = ornaments.filter((ornament) => ornament.progress < 1);
+            while (spawnElapsed >= 48000 / initialOrnamentCount) {
+              spawnElapsed -= 48000 / initialOrnamentCount;
+              const seed = nextOrnamentSeed++;
+              ornaments.push({
+                progress: 0,
+                seed,
+                side: seed % 2 === 0 ? 1 : -1,
+              });
+            }
+
             const loopStart = 0.18;
             const loopLength = 1 - loopStart;
-            ornamentStarts.forEach((start, index) => {
-              const progress = clamp((start - loopStart) / loopLength, 0, 1);
-              const phase =
-                (Math.acos(progress * 2 - 1) + elapsed * 0.00008) %
-                (Math.PI * 2);
+            ornaments.forEach((ornament) => {
+              const phase = ornament.progress * Math.PI * 2;
               const t =
                 loopStart +
                 loopLength * (0.5 + 0.5 * Math.cos(phase));
@@ -2129,7 +2152,7 @@
                 },
               };
               const radius = cachedTreeHeight * (0.019 + t * 0.026);
-              const side = index % 2 === 0 ? 1 : -1;
+              const side = ornament.side;
               const outer = side > 0 ? point.upper : point.lower;
               const inner = side > 0 ? point.lower : point.upper;
               const transition = 0.22;
@@ -2144,10 +2167,7 @@
                 insideMix = 1;
               } else if (phase >= Math.PI * 2 - transition) {
                 const blend =
-                  (phase - (Math.PI * 2 - transition)) / (transition * 2);
-                insideMix = 1 - blend * blend * (3 - 2 * blend);
-              } else if (phase <= transition) {
-                const blend = (phase + transition) / (transition * 2);
+                  (phase - (Math.PI * 2 - transition)) / transition;
                 insideMix = 1 - blend * blend * (3 - 2 * blend);
               }
               const edge = {
@@ -2155,9 +2175,8 @@
                 y: lerp(outer.y, inner.y, insideMix),
               };
               const x = edge.x + side * (1 - 2 * insideMix) * radius * 0.28;
-              const rotation =
-                ((elapsed * 0.00016) % (Math.PI * 2)) * side;
-              drawGlassSphere(x, edge.y, radius, index + 3, time, rotation);
+              const rotation = phase * side;
+              drawGlassSphere(x, edge.y, radius, ornament.seed, time, rotation);
             });
           }
 

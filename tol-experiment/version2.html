@@ -2101,7 +2101,8 @@
             ornamentStarts.forEach((start, index) => {
               const progress = clamp((start - loopStart) / loopLength, 0, 1);
               const phase =
-                Math.acos(progress * 2 - 1) + elapsed * 0.00008;
+                (Math.acos(progress * 2 - 1) + elapsed * 0.00008) %
+                (Math.PI * 2);
               const t =
                 loopStart +
                 loopLength * (0.5 + 0.5 * Math.cos(phase));
@@ -2129,8 +2130,31 @@
               };
               const radius = cachedTreeHeight * (0.019 + t * 0.026);
               const side = index % 2 === 0 ? 1 : -1;
-              const edge = side > 0 ? point.upper : point.lower;
-              const x = edge.x + side * radius * 0.28;
+              const outer = side > 0 ? point.upper : point.lower;
+              const inner = side > 0 ? point.lower : point.upper;
+              const transition = 0.22;
+              let insideMix = 0;
+              if (phase >= Math.PI - transition && phase <= Math.PI + transition) {
+                const blend = (phase - (Math.PI - transition)) / (transition * 2);
+                insideMix = blend * blend * (3 - 2 * blend);
+              } else if (
+                phase > Math.PI + transition &&
+                phase < Math.PI * 2 - transition
+              ) {
+                insideMix = 1;
+              } else if (phase >= Math.PI * 2 - transition) {
+                const blend =
+                  (phase - (Math.PI * 2 - transition)) / (transition * 2);
+                insideMix = 1 - blend * blend * (3 - 2 * blend);
+              } else if (phase <= transition) {
+                const blend = (phase + transition) / (transition * 2);
+                insideMix = 1 - blend * blend * (3 - 2 * blend);
+              }
+              const edge = {
+                x: lerp(outer.x, inner.x, insideMix),
+                y: lerp(outer.y, inner.y, insideMix),
+              };
+              const x = edge.x + side * (1 - 2 * insideMix) * radius * 0.28;
               const rotation =
                 ((elapsed * 0.00016) % (Math.PI * 2)) * side;
               drawGlassSphere(x, edge.y, radius, index + 3, time, rotation);

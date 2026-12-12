@@ -527,4 +527,4 @@ try {
 
 } catch (e) {
   document.getElementById('log').style.display = 'block'; document.getElementById('log').textContent = 'Error: ' + e.message + '\n' + (e.stack || '');
-}
+} 

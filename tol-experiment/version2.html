@@ -7,8 +7,8 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <meta name="theme-color" content="#080809" />
-    <title>TOLIS — MPILIES</title>
-    <meta name="description" content="A pouch of everyday wonder" />
+    <title>TOLIS — GLASS TREE</title>
+    <meta name="description" content="A luminous glass ribbon tree in a field of stars" />
     <link
       rel="icon"
       type="image/svg+xml"
@@ -83,11 +83,9 @@
         touch-action: none;
       }
 
-      @media (pointer: fine) {
-        html:not(.show-native-cursor),
-        html:not(.show-native-cursor) * {
-          cursor: none !important;
-        }
+      .hud,
+      .cursor-overlay {
+        display: none;
       }
 
       .stage {
@@ -226,7 +224,7 @@
     <main id="main-content" class="stage">
       <canvas
         id="scene-canvas"
-        aria-label="Interactive string bag of patterned glass marbles"
+        aria-label="A luminous glass ribbon tree decorated with glass ornaments"
       ></canvas>
 
       <div id="hud-root" class="hud">
@@ -1882,132 +1880,267 @@
             ctx.fill();
           }
 
-          function render(sim, themeName = "dark") {
-            const palette = config.themes[themeName] || config.themes.dark;
+          function drawGlassSphere(x, y, radius, seed, time) {
+            const glow = ctx.createRadialGradient(
+              x - radius * 0.35,
+              y - radius * 0.4,
+              radius * 0.04,
+              x,
+              y,
+              radius,
+            );
+            glow.addColorStop(0, "rgba(255,255,255,0.13)");
+            glow.addColorStop(0.42, "rgba(130,130,140,0.035)");
+            glow.addColorStop(1, "rgba(0,0,0,0.48)");
 
             ctx.save();
+            ctx.shadowColor = "rgba(255,255,255,0.28)";
+            ctx.shadowBlur = radius * 0.22;
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(x, y, radius * 0.97, 0, Math.PI * 2);
+            ctx.clip();
+            for (let band = -2; band <= 2; band++) {
+              const bandY = y + band * radius * 0.31;
+              ctx.beginPath();
+              ctx.ellipse(
+                x,
+                bandY,
+                radius * Math.sqrt(Math.max(0.1, 1 - (band * 0.25) ** 2)),
+                radius * 0.2,
+                -0.15,
+                Math.PI * 0.08,
+                Math.PI * 0.92,
+              );
+              ctx.strokeStyle =
+                band % 2 === 0
+                  ? "rgba(255,255,255,0.76)"
+                  : "rgba(210,210,220,0.34)";
+              ctx.lineWidth = Math.max(0.65, radius * 0.027);
+              ctx.stroke();
+            }
+            for (let i = 0; i < 13; i++) {
+              const angle = (i * 2.399 + seed) % (Math.PI * 2);
+              const dotX = x + Math.cos(angle) * radius * 0.72;
+              const dotY = y + Math.sin(angle) * radius * 0.72;
+              const pulse = 0.45 + 0.55 * Math.sin(time * 0.0015 + i + seed);
+              ctx.fillStyle = `rgba(255,255,255,${0.18 + pulse * 0.66})`;
+              ctx.beginPath();
+              ctx.arc(dotX, dotY, Math.max(0.55, radius * 0.018), 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+
+            ctx.strokeStyle = "rgba(255,255,255,0.86)";
+            ctx.lineWidth = Math.max(0.8, radius * 0.035);
+            ctx.beginPath();
+            ctx.arc(x, y, radius * 0.97, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.strokeStyle = "rgba(235,235,240,0.34)";
+            ctx.lineWidth = Math.max(0.55, radius * 0.018);
+            ctx.beginPath();
+            ctx.arc(x, y, radius * 0.86, -2.35, 0.45);
+            ctx.stroke();
+            ctx.fillStyle = "rgba(255,255,255,0.95)";
+            ctx.beginPath();
+            ctx.arc(x - radius * 0.39, y - radius * 0.52, Math.max(1, radius * 0.055), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          function drawTreeStar(cx, cy, radius) {
+            ctx.save();
+            ctx.shadowColor = "rgba(255,255,255,0.9)";
+            ctx.shadowBlur = radius * 0.8;
+            const points = [
+              [0, -1.05],
+              [0.12, -0.12],
+              [1, 0],
+              [0.12, 0.12],
+              [0, 1.05],
+              [-0.12, 0.12],
+              [-1, 0],
+              [-0.12, -0.12],
+            ];
+            ctx.beginPath();
+            points.forEach(([px, py], index) => {
+              const x = cx + px * radius;
+              const y = cy + py * radius;
+              if (index === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            });
+            ctx.closePath();
+            const starFill = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+            starFill.addColorStop(0, "rgba(255,255,255,0.98)");
+            starFill.addColorStop(0.13, "rgba(245,245,250,0.88)");
+            starFill.addColorStop(1, "rgba(205,205,215,0.05)");
+            ctx.fillStyle = starFill;
+            ctx.fill();
+            ctx.strokeStyle = "rgba(255,255,255,0.88)";
+            ctx.lineWidth = 0.9;
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = "rgba(255,255,255,0.6)";
+            ctx.lineWidth = 0.7;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - radius * 1.24);
+            ctx.lineTo(cx, cy + radius * 1.28);
+            ctx.moveTo(cx - radius * 1.28, cy);
+            ctx.lineTo(cx + radius * 1.28, cy);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          function render() {
+            const time = performance.now();
+            ctx.save();
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.fillStyle = palette.bg;
+            ctx.fillStyle = "#000";
             ctx.fillRect(0, 0, width, height);
 
-            const { vertices, edges, spheres, bagCenter } = sim;
-            const projVerts = new Array(vertices.length);
-            for (let i = 0; i < vertices.length; i++) {
-              const v = vertices[i];
-              projVerts[i] = projector.project(v.x, v.y, v.z);
-            }
+            const treeHeight = Math.min(height * 0.88, width * 1.22);
+            const treeWidth = Math.min(width * 0.78, treeHeight * 0.67);
+            const centerX = width * 0.5;
+            const topY = (height - treeHeight) * 0.5 + treeHeight * 0.08;
+            const loops = 7.6;
+            const steps = 920;
+            const points = [];
 
-            drawItems.length = 0;
-            const wrapPad = config.net.netPadding * 1.25;
-
-            // Enqueue sphere-wrapped curved net strands
-            for (let i = 0; i < edges.length; i++) {
-              const e = edges[i];
-              if (!e.visible) continue;
-              const va = vertices[e.a];
-              const vb = vertices[e.b];
-              const pa = projVerts[e.a];
-              const pb = projVerts[e.b];
-
-              let mx = (va.x + vb.x) * 0.5;
-              let my = (va.y + vb.y) * 0.5;
-              let mz = (va.z + vb.z) * 0.5;
-
-              if (e.kind === "mesh") {
-                const bx = mx - bagCenter.x;
-                const bz = mz - bagCenter.z;
-                const bLen = Math.hypot(bx, bz) || 1;
-                mx += (bx / bLen) * 0.014;
-                mz += (bz / bLen) * 0.014;
-
-                for (let j = 0; j < spheres.length; j++) {
-                  const s = spheres[j];
-                  const minR = s.radius + wrapPad;
-                  const dx = mx - s.x;
-                  const dy = my - s.y;
-                  const dz = mz - s.z;
-                  const dSq = dx * dx + dy * dy + dz * dz;
-                  if (dSq < minR * minR) {
-                    const d = Math.sqrt(dSq) || 0.0001;
-                    const scale = minR / d;
-                    mx = s.x + dx * scale;
-                    my = s.y + dy * scale;
-                    mz = s.z + dz * scale;
-                  }
-                }
-              }
-
-              const pMid = projector.project(mx, my, mz);
-              const cx = 2 * pMid.sx - 0.5 * (pa.sx + pb.sx);
-              const cy = 2 * pMid.sy - 0.5 * (pa.sy + pb.sy);
-
-              drawItems.push({
-                type: "edge",
-                z: mz,
-                pa,
-                pb,
-                cx,
-                cy,
-                kind: e.kind,
-                tension: e.tension,
+            for (let i = 0; i <= steps; i++) {
+              const t = i / steps;
+              const angle = t * loops * Math.PI * 2;
+              const radius = treeWidth * 0.48 * Math.pow(t, 0.88);
+              points.push({
+                x: centerX + Math.sin(angle) * radius,
+                y: topY + t * treeHeight,
+                t,
+                angle,
+                radius,
               });
             }
 
-            // Enqueue spheres
-            for (let i = 0; i < spheres.length; i++) {
-              const s = spheres[i];
-              const p = projector.project(s.x, s.y, s.z);
-              drawItems.push({
-                type: "sphere",
-                z: s.z,
-                sphere: s,
-                proj: p,
-              });
+            for (let i = 0; i < points.length; i++) {
+              const before = points[Math.max(0, i - 1)];
+              const after = points[Math.min(points.length - 1, i + 1)];
+              const dx = after.x - before.x;
+              const dy = after.y - before.y;
+              const length = Math.hypot(dx, dy) || 1;
+              const halfWidth =
+                (treeHeight / loops) * 0.24 * (0.32 + points[i].t * 0.68);
+              points[i].nx = -dy / length;
+              points[i].ny = dx / length;
+              points[i].halfWidth = halfWidth;
+              points[i].left = {
+                x: points[i].x + points[i].nx * halfWidth,
+                y: points[i].y + points[i].ny * halfWidth,
+              };
+              points[i].right = {
+                x: points[i].x - points[i].nx * halfWidth,
+                y: points[i].y - points[i].ny * halfWidth,
+              };
             }
 
-            // Painter's sort: back (smaller z) to front (larger z)
-            drawItems.sort((a, b) => a.z - b.z);
+            const ribbon = ctx.createLinearGradient(0, topY, 0, topY + treeHeight);
+            ribbon.addColorStop(0, "rgba(255,255,255,0.025)");
+            ribbon.addColorStop(0.36, "rgba(190,190,200,0.12)");
+            ribbon.addColorStop(0.62, "rgba(250,250,255,0.055)");
+            ribbon.addColorStop(1, "rgba(205,205,215,0.16)");
+            ctx.beginPath();
+            points.forEach((point, index) => {
+              if (index === 0) ctx.moveTo(point.left.x, point.left.y);
+              else ctx.lineTo(point.left.x, point.left.y);
+            });
+            for (let i = points.length - 1; i >= 0; i--) {
+              ctx.lineTo(points[i].right.x, points[i].right.y);
+            }
+            ctx.closePath();
+            ctx.fillStyle = ribbon;
+            ctx.fill();
 
             ctx.lineCap = "round";
-
-            const frontA = config.net.frontAlpha;
-            const backA = config.net.backAlpha;
-            const baseLW = config.net.lineWidth;
-            const casingW = config.net.casingWidth;
-            const tensionBoost = config.net.tensionBoost;
-            const rgb = palette.netStroke;
-
-            for (let i = 0; i < drawItems.length; i++) {
-              const item = drawItems[i];
-              if (item.type === "edge") {
-                const depthT = Math.max(0, Math.min(1, (item.z + 1.0) / 2.0));
-                const alpha = Math.min(
-                  0.92,
-                  backA +
-                    (frontA - backA) * depthT +
-                    item.tension * tensionBoost,
-                );
-
-                ctx.beginPath();
-                ctx.moveTo(item.pa.sx, item.pa.sy);
-                ctx.quadraticCurveTo(item.cx, item.cy, item.pb.sx, item.pb.sy);
-
-                // Dark outer casing on front-facing cords so they cleanly cross over bright marble patterns
-                if (depthT > 0.35) {
-                  ctx.strokeStyle = palette.netCasing;
-                  ctx.lineWidth = casingW * (0.55 + 0.45 * depthT);
-                  ctx.stroke();
-                }
-
-                ctx.strokeStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
-                ctx.lineWidth =
-                  baseLW * (0.75 + 0.35 * depthT) + item.tension * 0.25;
-                ctx.stroke();
-              } else {
-                drawMarble(item.sphere, item.proj, palette);
-              }
+            ctx.lineJoin = "round";
+            for (let edge = 0; edge < 2; edge++) {
+              ctx.beginPath();
+              points.forEach((point, index) => {
+                const side = edge === 0 ? point.left : point.right;
+                if (index === 0) ctx.moveTo(side.x, side.y);
+                else ctx.lineTo(side.x, side.y);
+              });
+              ctx.strokeStyle =
+                edge === 0
+                  ? "rgba(255,255,255,0.78)"
+                  : "rgba(220,220,230,0.4)";
+              ctx.lineWidth = 0.85;
+              ctx.stroke();
             }
 
+            for (let line = -2; line <= 2; line++) {
+              ctx.beginPath();
+              points.forEach((point, index) => {
+                const offset = (line / 3) * point.halfWidth;
+                const x = point.x + point.nx * offset;
+                const y = point.y + point.ny * offset;
+                if (index === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+              });
+              ctx.strokeStyle =
+                line === 0
+                  ? "rgba(255,255,255,0.19)"
+                  : "rgba(245,245,250,0.11)";
+              ctx.lineWidth = line === 0 ? 0.75 : 0.55;
+              ctx.stroke();
+            }
+
+            for (let i = 20; i < steps; i += 13) {
+              const point = points[i];
+              ctx.beginPath();
+              ctx.moveTo(
+                point.x - point.nx * point.halfWidth * 0.76,
+                point.y - point.ny * point.halfWidth * 0.76,
+              );
+              ctx.lineTo(
+                point.x + point.nx * point.halfWidth * 0.76,
+                point.y + point.ny * point.halfWidth * 0.76,
+              );
+              ctx.strokeStyle = "rgba(255,255,255,0.12)";
+              ctx.lineWidth = 0.5;
+              ctx.stroke();
+            }
+
+            for (let i = 0; i < 220; i++) {
+              const index = 32 + ((i * 173) % (steps - 64));
+              const point = points[index];
+              const offset = (Math.sin(i * 91.7) * 0.72) * point.halfWidth;
+              const pulse = 0.35 + 0.65 * Math.sin(time * 0.0012 + i * 2.3);
+              ctx.fillStyle = `rgba(255,255,255,${0.12 + pulse * 0.7})`;
+              ctx.beginPath();
+              ctx.arc(
+                point.x + point.nx * offset,
+                point.y + point.ny * offset,
+                i % 9 === 0 ? 1.25 : 0.65,
+                0,
+                Math.PI * 2,
+              );
+              ctx.fill();
+            }
+
+            const ornamentTs = [0.15, 0.22, 0.3, 0.37, 0.45, 0.52, 0.6, 0.68, 0.75, 0.82, 0.89, 0.95];
+            ornamentTs.forEach((t, index) => {
+              const point = points[Math.round(t * steps)];
+              const x = point.x + point.nx * point.halfWidth * 1.2;
+              const y = point.y + point.ny * point.halfWidth * 1.2;
+              const radius = treeHeight * (0.023 + (1 - t) * 0.014);
+              drawGlassSphere(x, y, radius, index + 3, time);
+            });
+
+            const starY = Math.max(18, topY - treeHeight * 0.065);
+            drawTreeStar(centerX, starY, treeHeight * 0.073);
             ctx.restore();
           }
 
@@ -2734,10 +2867,7 @@
           const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
           lastTime = now;
 
-          sim.step(dt, (speed, avgRadius) => {
-            audio.playMarbleClack(speed, avgRadius);
-          });
-          renderer.render(sim, currentTheme);
+          renderer.render();
 
           requestAnimationFrame(frame);
         }

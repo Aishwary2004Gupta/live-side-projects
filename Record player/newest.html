@@ -1204,7 +1204,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
   creases(first);
 
   // ── audio: a real 30-second preview; its speed (and pitch) follows the platter ──
-  const au = new Audio(); au.preload = 'auto';
+  const realAu = new Audio(); realAu.preload = 'auto'; let au = realAu;               // `au` is whichever player is in use: the preview file, or Spotify
   au.preservesPitch = au.mozPreservesPitch = au.webkitPreservesPitch = false;
   let blocked = false, wantPlay = false, audioErr = false, seekTo = null, vol = 0.8, fade = 0, blockedToast = false;
   function toast(m, ms) { if (window.__rpToast) window.__rpToast(m, ms); }
@@ -1217,8 +1217,146 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
   au.addEventListener('loadedmetadata', onAuMeta); au.addEventListener('ended', onAuEnded);
   let loopOn = false; try { loopOn = localStorage.getItem('rp-loop') === '1'; } catch (e) {}            // loop is off until you switch it on
   au.loop = loopOn;                                                                  // with loop on the song never "ends": it starts again at once, the disc keeps turning
-  function setLoop(on) { loopOn = !!on; au.loop = loopOn; try { localStorage.setItem('rp-loop', loopOn ? '1' : '0'); } catch (e) {} if (window.__rpLoopUI) window.__rpLoopUI(loopOn); toast(loopOn ? 'Loop is on: the song plays again as soon as it ends.' : 'Loop is off.', 3200); }
+  function setLoop(on) { loopOn = !!on; realAu.loop = loopOn; try { localStorage.setItem('rp-loop', loopOn ? '1' : '0'); } catch (e) {} if (window.__rpLoopUI) window.__rpLoopUI(loopOn); toast(loopOn ? 'Loop is on: the song plays again as soon as it ends.' : 'Loop is off.', 3200); }
   window.__rpLoopToggle = () => setLoop(!loopOn); window.__rpLoopGet = () => loopOn;
+
+  // ── Spotify (optional; needs Spotify Premium): it knows the exact position in the song, so a 30-second clip can start at any chorus and the lyrics are exactly right ──
+  // To the rest of the page, Spotify looks like a 30-second preview file: its "duration" is the 30-second window and its "currentTime" counts from where the window starts.
+  const SP = (() => {
+    const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem('rp-sp-' + k); if (v === null) localStorage.removeItem('rp-sp-' + k); else localStorage.setItem('rp-sp-' + k, v); } catch (e) {} return null; };
+    const redirectUri = () => location.origin + location.pathname;
+    const b64u = a => btoa(String.fromCharCode.apply(null, Array.from(new Uint8Array(a)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const rnd = n => { const a = new Uint8Array(n); crypto.getRandomValues(a); return b64u(a).slice(0, n); };
+    const form = o => new URLSearchParams(o).toString();
+    const connected = () => !!ls('refresh');
+    // ---- signing in (Authorization Code with PKCE: no secret is needed or stored) ----
+    async function tokenReq(o) {
+      const r = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form(o) });
+      const j = await r.json(); if (!r.ok || !j.access_token) throw new Error(j.error_description || j.error || 'token'); return j;
+    }
+    function save(j) { ls('access', j.access_token); ls('exp', String(Date.now() + Math.max(30, (j.expires_in || 3600) - 60) * 1000)); if (j.refresh_token) ls('refresh', j.refresh_token); }
+    async function token() {
+      if (ls('access') && +ls('exp') > Date.now()) return ls('access');
+      const rt = ls('refresh'); if (!rt) throw new Error('not connected');
+      save(await tokenReq({ grant_type: 'refresh_token', refresh_token: rt, client_id: ls('client') })); return ls('access');
+    }
+    function askClient() {
+      const v = window.prompt('Connect Spotify (needs Spotify Premium).\n\n1. Open developer.spotify.com/dashboard and create an app. Tick "Web API" and "Web Playback SDK".\n2. Add this Redirect URI to the app, exactly as written:\n   ' + redirectUri() + '\n3. Paste the app\u2019s Client ID here:', ls('client') || '');
+      if (v === null) return null; ls('client', v.trim()); return v.trim();
+    }
+    async function connect() {
+      if (location.protocol === 'file:') { toast('Spotify only works when this page is opened from a web address, not as a file. In the folder run:  python3 -m http.server 8000 --bind 127.0.0.1  then open http://127.0.0.1:8000/record-player.html', 16000); return; }
+      let cid = ls('client'); if (!cid) cid = askClient(); if (!cid) return;
+      const ver = rnd(64), st = rnd(16); ls('ver', ver); ls('state', st);
+      const ch = b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ver)));
+      location.href = 'https://accounts.spotify.com/authorize?' + form({ response_type: 'code', client_id: cid, scope: 'streaming user-read-email user-read-private user-modify-playback-state user-read-playback-state', redirect_uri: redirectUri(), state: st, code_challenge_method: 'S256', code_challenge: ch });
+    }
+    async function handleRedirect() {                                                // coming back from Spotify's sign-in page
+      const q = new URLSearchParams(location.search), code = q.get('code'), err = q.get('error'); if (!code && !err) return;
+      try { history.replaceState(null, '', location.pathname); } catch (e) {}
+      if (err) { toast('Spotify sign-in was cancelled or refused (' + err + ').', 8000); return; }
+      if (q.get('state') !== ls('state')) { toast('Spotify sign-in could not be checked. Try connecting again.', 8000); return; }
+      try { save(await tokenReq({ grant_type: 'authorization_code', code, redirect_uri: redirectUri(), client_id: ls('client'), code_verifier: ls('ver') })); toast('Spotify is connected. Search now includes Spotify songs.', 7000); if (window.__rpSpUI) window.__rpSpUI(true); }
+      catch (e) { toast('Spotify sign-in failed: ' + (e.message || e), 9000); }
+    }
+    function disconnect() { ['access', 'exp', 'refresh', 'ver', 'state'].forEach(k => ls(k, null)); stop(); if (player) { try { player.disconnect(); } catch (e) {} } player = null; readyP = null; deviceId = null; if (window.__rpSpUI) window.__rpSpUI(false); toast('Spotify is disconnected.', 4000); }
+    function toggle() { if (!connected()) return connect(); if (window.confirm('Disconnect Spotify from this page?')) disconnect(); }
+    // ---- Spotify's web API ----
+    async function api(method, path, body, signal) {
+      const r = await fetch('https://api.spotify.com/v1' + path, { method, signal, headers: { Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      if (r.status === 204 || r.status === 202) return null;
+      let j = null; try { j = await r.json(); } catch (e) {}
+      if (!r.ok) { const er = new Error((j && j.error && j.error.message) || ('HTTP ' + r.status)); er.status = r.status; throw er; }
+      return j;
+    }
+    async function search(q, signal) {                                               // songs for the search box (two pages of 10: the most a new Spotify app is allowed per request)
+      const one = off => api('GET', '/search?' + form({ q, type: 'track', limit: '10', offset: String(off), market: 'from_token' }), null, signal);
+      const got = await Promise.allSettled([one(0), one(10)]), items = [];
+      got.forEach(g => { if (g.status === 'fulfilled' && g.value && g.value.tracks) items.push(...g.value.tracks.items); });
+      if (!items.length && got.every(g => g.status === 'rejected')) throw got[0].reason;
+      return items.filter(x => x && x.uri).map(x => { const im = (x.album.images || []).slice().sort((a, b) => a.width - b.width);
+        return { title: x.name, artist: x.artists.map(a => a.name).join(', '), album: 'Spotify · ' + (x.album.name || 'Single'), src: x.uri, sp: x.uri, ms: x.duration_ms || 0, thumb: (im[0] || {}).url || '', art: (im.find(i => i.width >= 300) || im[im.length - 1] || {}).url || '' }; });
+    }
+    // ---- playing (Spotify's Web Playback SDK makes this page a Spotify device) ----
+    let player = null, deviceId = null, readyP = null, failed = false, curT = null, started = false, starting = null, playing = false;
+    let posMs = 0, stamp = 0, clipStart = 0, pendingOffset = 0, muted = false, wantVol = 1, lastVol = -1, lastVolAt = 0, endTimer = 0, pendingSeek = null, seekTimer = 0;
+    const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const startSec = () => { const f = window.__rpClipStart ? window.__rpClipStart(curT) : null; return f != null ? f : (curT && curT.clipStart != null ? curT.clipStart : 30); };
+    const posSec = () => (playing ? (posMs + now() - stamp) / 1000 : posMs / 1000);
+    const dur = () => Math.max(5, Math.min(30, (curT && curT.ms ? curT.ms / 1000 : 60) - (started ? clipStart : startSec())));
+    function fail(msg) { failed = true; playing = false; starting = null; clearInterval(endTimer); toast(msg, 10000); onAuEnded(); }
+    function onState(s) {
+      if (!s || !curT || !started) return; const c = s.track_window && s.track_window.current_track; if (!c || c.uri !== curT.sp) return;
+      posMs = s.position; stamp = now(); playing = !s.paused;
+    }
+    function ensurePlayer() {
+      if (readyP) return readyP;
+      readyP = new Promise((res, rej) => {
+        const boot = () => {
+          player = new window.Spotify.Player({ name: 'Record Player', getOAuthToken: cb => { token().then(cb).catch(() => cb('')); }, volume: 0.8 });
+          player.addListener('ready', e => { deviceId = e.device_id; res(deviceId); });
+          player.addListener('not_ready', () => { deviceId = null; });
+          player.addListener('initialization_error', e => { fail('This browser cannot play Spotify (' + (e.message || 'no protected-audio support') + '). Try Chrome, Edge or Firefox on a computer.'); rej(e); });
+          player.addListener('authentication_error', () => { fail('Spotify sign-in has expired. Click the Spotify button to connect again.'); rej(new Error('auth')); });
+          player.addListener('account_error', () => { fail('Spotify Premium is needed to play songs in a web page.'); rej(new Error('premium')); });
+          player.addListener('playback_error', e => toast('Spotify could not play this song: ' + (e.message || 'unknown error'), 7000));
+          player.addListener('player_state_changed', onState);
+          player.connect();
+        };
+        if (window.Spotify && window.Spotify.Player) boot();
+        else { window.onSpotifyWebPlaybackSDKReady = boot; const sc = document.createElement('script'); sc.src = 'https://sdk.scdn.co/spotify-player.js'; sc.onerror = () => { toast('Could not load Spotify\u2019s player. Check your connection or an ad blocker.', 8000); rej(new Error('sdk')); }; document.head.appendChild(sc); }
+        setTimeout(() => rej(new Error('timeout')), 25000);
+      });
+      readyP.catch(() => { readyP = null; });
+      return readyP;
+    }
+    function armEnd() {                                                              // the 30-second clip is over: loop it, or stop the deck
+      clearInterval(endTimer);
+      endTimer = setInterval(() => { if (!playing || !curT) return; if (spAu.currentTime >= dur() - 0.04) { if (loopOn) spAu.currentTime = 0; else { spAu.pause(); onAuEnded(); } } }, 120);
+    }
+    async function startPlayback(offset) {
+      const t = curT; await ensurePlayer(); if (t !== curT || failed) return;
+      if (t.lyricsP) await Promise.race([t.lyricsP, new Promise(r => setTimeout(r, 4000))]).catch(() => {});          // the lyrics decide which chorus the clip starts at
+      if (t !== curT) return;
+      clipStart = startSec(); const p0 = Math.round((clipStart + (offset || 0)) * 1000); posMs = p0; stamp = now(); playing = true; started = true;
+      try { await api('PUT', '/me/player/play?device_id=' + encodeURIComponent(deviceId), { uris: [t.sp], position_ms: p0 }); }
+      catch (e) { started = false; playing = false; fail(e.status === 403 ? 'Spotify Premium is needed to play songs in a web page.' : 'Spotify could not start the song (' + (e.message || e) + ').'); return; }
+      armEnd();
+    }
+    function play() {
+      if (failed) return Promise.resolve();
+      if (player && player.activateElement) { try { player.activateElement(); } catch (e) {} }          // inside the click: lets the browser play sound
+      if (starting) return starting;
+      if (!started) { const off = pendingOffset; pendingOffset = 0; starting = startPlayback(off).finally(() => { starting = null; }); return starting; }
+      if (!playing) { playing = true; stamp = now(); armEnd(); return Promise.resolve(player.resume()).catch(() => {}); }
+      return Promise.resolve();
+    }
+    function pause() { if (!playing) return; posMs = posSec() * 1000; playing = false; clearInterval(endTimer); if (player && started) { try { Promise.resolve(player.pause()).catch(() => {}); } catch (e) {} } }
+    function setVol(v) { wantVol = v; const eff = muted ? 0 : v; if (!player || !started || Math.abs(eff - lastVol) < 0.02 || now() - lastVolAt < 80) return; lastVol = eff; lastVolAt = now(); try { Promise.resolve(player.setVolume(eff)).catch(() => {}); } catch (e) {} }
+    const spAu = {
+      get src() { return curT ? curT.src : ''; }, set src(v) {},
+      get duration() { return curT ? dur() : NaN; },
+      get currentTime() { return Math.max(0, posSec() - (started ? clipStart : startSec())); },
+      set currentTime(x) {
+        x = Math.max(0, +x || 0); if (!curT) return;
+        if (!started) { pendingOffset = x; return; }
+        clipStart = startSec(); const ms = Math.round((clipStart + x) * 1000); posMs = ms; stamp = now();
+        pendingSeek = ms; if (!seekTimer) seekTimer = setTimeout(() => { seekTimer = 0; const m = pendingSeek; pendingSeek = null; if (player && started && m != null) { try { Promise.resolve(player.seek(m)).catch(() => {}); } catch (e) {} } }, 120);
+      },
+      get paused() { return failed ? false : !(playing || starting); },
+      get playbackRate() { return 1; }, set playbackRate(v) {},
+      get volume() { return wantVol; }, set volume(v) { setVol(v); },
+      get muted() { return muted; }, set muted(v) { muted = !!v; setVol(wantVol); },
+      get loop() { return loopOn; }, set loop(v) {},
+      play, pause, addEventListener() {}, preload: 'auto'
+    };
+    function load(t) { stop(); curT = t; started = false; playing = false; starting = null; failed = false; posMs = 0; pendingOffset = 0; lastVol = -1; }
+    function stop() { clearInterval(endTimer); if (player && started && playing) { try { Promise.resolve(player.pause()).catch(() => {}); } catch (e) {} } started = false; playing = false; starting = null; curT = null; }
+    function prime() { if (connected()) ensurePlayer().catch(() => {}); }           // start connecting to Spotify while the record slides onto the deck
+    handleRedirect();
+    return { connected, connect, toggle, disconnect, search, load, stop, prime, spAu, handleRedirect, setClient: () => askClient() };
+  })();
+  const spAu = SP.spAu;
 
   // ── default record: when no song is chosen the blank record plays a little lo-fi loop, synthesised here (works offline) ──
   let actx = null, defBuf = null, defSrc = null, defGain = null, defOn = false, dfade = 0;
@@ -1319,8 +1457,12 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     if (playedList[playedList.length - 1] !== t) { playedList.push(t); if (playedList.length > 60) playedList.shift(); }
     resumeAt = null; pending = t; status = ''; audioErr = false; blocked = false; blockedToast = false; defStop(); nxt.track = t; nxt.img = null; drawLabel(nxt); setTimeout(() => { if (nxt.track === t) setDisc(nxt, t, null); }, 60);
     if (st.on || st.mode !== 'rest') { st.on = false; if (st.mode !== 'rest') st.mode = 'return'; }
-    au.src = t.src; au.muted = true;                                               // prime audio inside the user's gesture
-    au.play().then(() => { if (!wantPlay) { au.pause(); try { au.currentTime = 0; } catch (e) {} } au.muted = false; }).catch(() => { au.muted = false; });
+    if (t.sp) { try { realAu.pause(); } catch (e) {} au = spAu; SP.load(t); SP.prime(); }                  // a Spotify song: the 30-second clip is played through Spotify
+    else {
+      if (au !== realAu) { SP.stop(); au = realAu; }
+      au.src = t.src; au.muted = true;                                               // prime audio inside the user's gesture
+      au.play().then(() => { if (!wantPlay) { au.pause(); try { au.currentTime = 0; } catch (e) {} } au.muted = false; }).catch(() => { au.muted = false; });
+    }
     if (t.art) { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => {
       if (nxt.track === t) { nxt.img = im; drawLabel(nxt); setDisc(nxt, t, im); } else if (cur.track === t) { cur.img = im; drawLabel(cur); setDisc(cur, t, im); } [cs, ...crate].forEach(o => { if (o.track === t) { o.img = im; drawSleeve(o); } }); }; im.src = t.art; }
     if (window.__rpPrep) window.__rpPrep(t);                                         // start fetching lyrics and working out the timing right away
@@ -1503,7 +1645,7 @@ body.rp-focus .ui, body.rp-focus #rp-ui { display:none !important; }
 #rp-toast.on { opacity:1; }
 #rp-dock button { display:flex; align-items:center; gap:7px; height:30px; padding:0 12px; border:1px solid var(--line); border-radius:15px; background:var(--panel); color:var(--dim); font:11px ui-monospace,"SF Mono",Menlo,Consolas,monospace; cursor:pointer; backdrop-filter:blur(8px); }
 #rp-dock button:hover { color:var(--ink); border-color:var(--accent); }
-#rp-dock #rp-play.on, #rp-dock #rp-loop.on { color:var(--ink); border-color:var(--accent); }
+#rp-dock #rp-play.on, #rp-dock #rp-loop.on, #rp-dock #rp-spotify.on { color:var(--ink); border-color:var(--accent); }
 #rp-dock svg { width:14px; height:14px; stroke:currentColor; fill:none; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
 body.rp-focus #rp-dock button { opacity:.35; } body.rp-focus #rp-dock button:hover { opacity:1; }
 #rp-help-ov { position:fixed; inset:0; z-index:80; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(10,11,12,.34); backdrop-filter:blur(10px) saturate(.9); -webkit-backdrop-filter:blur(10px) saturate(.9); animation:rpfade .18s ease; }
@@ -1547,7 +1689,10 @@ body.rp-focus #rp-now { display:block; }
     loop.innerHTML = '<svg viewBox=\"0 0 16 16\"><path d=\"M2.5 7.2V6.4A2.9 2.9 0 0 1 5.4 3.5h7.1L10.700 1.700M13.500 8.800v.8a2.900 2.900 0 0 1-2.900 2.900H3.500l1.800 1.800\"/></svg>Loop';
     loop.classList.toggle('on', !!(window.__rpLoopGet && window.__rpLoopGet()));
     loop.addEventListener('click', () => { if (window.__rpLoopToggle) window.__rpLoopToggle(); loop.blur(); }); window.__rpLoopUI = on => loop.classList.toggle('on', !!on);
-    dock.append(play, lyr, loop, help, eye);
+    const spb = document.createElement('button'); spb.id = 'rp-spotify'; spb.type = 'button'; spb.title = 'Connect Spotify (needs Premium): search Spotify and play 30 seconds from any chorus, lyrics exactly in sync';
+    spb.innerHTML = '<svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"6.200\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.300\"/><path d=\"M4.800 6.300c2.200-.7 4.700-.5 6.600.7M5.200 8.500c1.800-.5 3.700-.3 5.200.6M5.600 10.600c1.400-.4 2.800-.2 4 .5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.200\" stroke-linecap=\"round\"/></svg>Spotify';
+    spb.classList.toggle('on', SP.connected()); spb.addEventListener('click', () => { SP.toggle(); spb.blur(); }); window.__rpSpUI = on => spb.classList.toggle('on', !!on);
+    dock.append(play, lyr, loop, spb, help, eye);
     const now = document.createElement('div'); now.id = 'rp-now'; now.innerHTML = '<b></b><span></span><i><u></u></i>';
     const toastEl = document.createElement('div'); toastEl.id = 'rp-toast'; toastEl.setAttribute('role', 'status'); toastEl.setAttribute('aria-live', 'polite'); let toastT = 0;
     window.__rpToast = (m, ms = 4200) => { toastEl.textContent = m; toastEl.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.remove('on'), ms); };
@@ -1580,6 +1725,7 @@ body.rp-focus #rp-now { display:block; }
         <span>Lyrics view: rotating disc in the middle, lyrics all around it (<kbd>L</kbd> switches the layout)</span><em><kbd>V</kbd></em>
         <span>Lyrics a little off? Click the line you are hearing (or use the arrow keys); it is remembered for that song</span><em><kbd>↑</kbd> <kbd>↓</kbd></em>
         <span>Loop: play the song again as soon as it ends (also the Loop button in both views)</span><em><kbd>R</kbd></em>
+        <span>Spotify (needs Premium): connect it with the Spotify button. Spotify songs play exactly 30 seconds from a chorus, the lyrics are exactly in sync, and the chorus button moves the music too. Open this page from http://127.0.0.1 or https, not as a file</span><em></em>
         <span>Lyrics start where the preview starts in the song: Apple previews begin 30 seconds in, Deezer previews about the middle. The chorus button and the − / + buttons move them if a song was cut elsewhere (your choice is remembered)</span><em></em>
         <span>Power saver: sharper edges and resolution are traded for less heat and battery use. It draws at 30 frames a second instead of 60, at lower resolution, with softer edge smoothing (phones and low-power computers start in it)</span><em><kbd>P</kbd></em>
         <span>Hide every control, leaving just the player and the music</span><em><kbd>H</kbd></em>
@@ -1640,8 +1786,9 @@ body.rp-focus #rp-now { display:block; }
         src: x.preview, ms: (x.duration || 0) * 1000, thumb: x.album.cover_small, art: x.album.cover_medium }));
     };
     const norm = x => (x.title || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9\u0900-\u097f]+/g, ' ').trim() + '|' + (x.artist || '').toLowerCase().split(/[,&]/)[0].replace(/[^a-z0-9\u0900-\u097f]+/g, ' ').trim();
+    const viaSpotify = async (q, signal) => (SP.connected() ? SP.search(q, signal) : []);
     async function query(q, signal) {                                                       // India's store (Bollywood, Hindi, regional), the worldwide store and Deezer, all at once
-      const got = await Promise.allSettled([viaItunes(q, 'IN', signal), viaItunes(q, 'US', signal), viaDeezer(q, signal)]), lists = got.map(g => g.status === 'fulfilled' ? g.value : []);
+      const got = await Promise.allSettled([viaSpotify(q, signal), viaItunes(q, 'IN', signal), viaItunes(q, 'US', signal), viaDeezer(q, signal)]), lists = got.map(g => g.status === 'fulfilled' ? g.value : []);
       if (got.every(g => g.status === 'rejected')) throw got[0].reason || new Error('net');
       const out = [], seen = new Set(); for (let i = 0; out.length < 90; i++) { let any = false;
         for (const l of lists) if (i < l.length) { any = true; const k = norm(l[i]); if (!seen.has(k)) { seen.add(k); out.push(l[i]); } } if (!any) break; }
@@ -2028,6 +2175,11 @@ body.rp-focus #rp-now { display:block; }
     const startRule = (dur, src) => (isDeezer(src) ? (dur ? dur / 2 : 30) : (dur && dur < 60 ? 0 : 30));          // where the preview starts in the song: Apple cuts it 30 seconds in; Deezer's clips start about the middle of the song
     const ruleLabel = (off, src) => (isDeezer(src) ? 'clip starts near ' + mmss(off) + ' · about the middle of the song, where Deezer cuts previews (an estimate)' : 'clip starts at ' + mmss(off) + ' · where Apple cuts previews');
     const mmss = x => Math.floor(x / 60) + ':' + String(Math.floor(x % 60)).padStart(2, '0');
+    const spStart = (t, synced) => {                                                 // where a Spotify clip starts: your last choice for the song, else the first chorus
+      const sv = loadSync(t); let s0 = sv != null ? sv : (() => { const b = chorusBlocks(synced || []); return b.length ? Math.max(0, b[0].t - 1) : 30; })();
+      const d = t.ms ? t.ms / 1000 : 0; if (d > 35) s0 = Math.min(s0, d - 30); return Math.max(0, s0);
+    };
+    window.__rpClipStart = t => (lyr && t && lyr.forTrack === t ? lyr.off : null);   // the player asks where the clip starts: the lyrics' start is the music's start
     const auddToken = () => 'test';                                                  // the shared test token of the service (a few songs a day: more than that is simply not looked up)
     const wordsOf = x => new Set(String(x || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean));
     const jac = (a, b) => { if (!a.size || !b.size) return 0; let n = 0; a.forEach(x => { if (b.has(x)) n++; }); return n / (a.size + b.size - n); };
@@ -2053,7 +2205,7 @@ body.rp-focus #rp-now { display:block; }
       const sc = t._score; if (sc) { const base = sc(off); let bo = off, bv = base; for (let o = Math.max(0, off - 1.2); o <= off + 1.2; o += 0.05) { const v = sc(o); if (v > bv) { bv = v; bo = o; } } if (bv >= 0.6 && bv > base + 0.3) off = bo - 0.07; }
       return { off: Math.max(0, off), sure: !!a, via: a ? 'audd' : 'rule' };
     }
-    const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (!t.syncP) t.syncP = t.lyricsP.then(res => { if (!res || !res.synced || !res.synced.length) return null; const c = readPos(t, res.dur); if (c) return c; return locate(t, res.synced, res.dur).then(r => { savePos(t, res.dur, r); return r; }); }); };
+    const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (t.sp) { if (!t._spPrep) { t._spPrep = true; t.lyricsP.then(res => { if (t.clipStart == null) t.clipStart = spStart(t, res && res.synced); }).catch(() => { if (t.clipStart == null) t.clipStart = 30; }); } return; } if (!t.syncP) t.syncP = t.lyricsP.then(res => { if (!res || !res.synced || !res.synced.length) return null; const c = readPos(t, res.dur); if (c) return c; return locate(t, res.synced, res.dur).then(r => { savePos(t, res.dur, r); return r; }); }); };
     window.__rpPrep = prep;
 
     let palRGB = [[143, 134, 255]];
@@ -2086,7 +2238,7 @@ body.rp-focus #rp-now { display:block; }
       sync.hidden = !(l.note || l.approx); const chb = sync.querySelector('.ch'); if (chb) chb.hidden = !(l.cands && l.cands.length > 1); curPos = 0; lastWord = -1; lastLine = -1;
       fit(); M.el = null;
     }
-    const syncKeyOf = t => 'rp-sync:' + (t.artist + '|' + t.title).toLowerCase();
+    const syncKeyOf = t => 'rp-sync:' + (t.artist + '|' + t.title).toLowerCase() + (t.sp ? ':sp' : '');
     const loadSync = t => { try { const v = localStorage.getItem(syncKeyOf(t)); return v == null ? null : +v; } catch (e) { return null; } };
     const saveSync = () => { try { if (track) localStorage.setItem(syncKeyOf(track), String(lyr.off)); } catch (e) {} };
     const showAdj = () => { syncV.textContent = 'clip from ' + fmt2(Math.max(0, lyr.off || 0)); };
@@ -2106,7 +2258,8 @@ body.rp-focus #rp-now { display:block; }
     function nextChorus() { if (!lyr.cands || lyr.cands.length < 2) return; lyr.ci = (lyr.ci + 1) % lyr.cands.length; lyr.off = lyr.cands[lyr.ci]; lyr.adj = 0; lyr.user = true; lyr.unsure = false; saveSync(); showAdj(); rewindow(true); setSyncLbl(`chorus ${lyr.ci + 1} of ${lyr.cands.length} · playing from its start`); playFromStart(); }
     function adjust(dv) { if (!(lyr.note || lyr.approx)) return; lyr.off += dv; lyr.adj = (lyr.adj || 0) + dv; lyr.user = true; lyr.unsure = false; saveSync(); showAdj(); rewindow(); setSyncLbl('your timing'); }
     function alignTo(i) {                                                            // "this is the line I am hearing right now"
-      const o = els[i]; if (!o || !(lyr.note || lyr.approx)) return; const newOff = o.line.t0 + 0.3 - (pos() + LEAD);
+      const o = els[i]; if (!o || !(lyr.note || lyr.approx)) return; if (track && track.sp) { seekClip(Math.max(0, o.line.t0 - lyr.off)); return; }          // Spotify: click a line and the music jumps to it
+      const newOff = o.line.t0 + 0.3 - (pos() + LEAD);
       lyr.adj = (lyr.adj || 0) + (newOff - lyr.off); lyr.off = newOff; lyr.user = true; lyr.unsure = false; saveSync(); showAdj(); rewindow(); setSyncLbl('your timing'); }
     const setSyncLbl = txt => { const sp = sync.querySelector('span'); if (sp) sp.textContent = txt || 'lyrics timing'; };
     function setTrack() {
@@ -2116,7 +2269,10 @@ body.rp-focus #rp-now { display:block; }
       if (!t) { lyr = defaultLyrics(); build(lyr); return; }
       lyr = { lines: [{ label: '', words: [{ text: 'finding', t0: 0, grp: 0 }, { text: 'lyrics…', t0: 1, grp: 0 }], t0: 0, t1: 60 }], off: 0, note: false }; build(lyr);
       const mine = t; prep(mine); setSyncLbl('finding the timing…');
-      mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; lyr.unsure = false; lyr.finding = false; lyr.syncState = 'pending'; const saved = loadSync(mine);
+      mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; lyr.unsure = false; lyr.finding = false; lyr.syncState = 'pending'; if (mine.sp) { lyr.forTrack = mine; if (lyr.note) {                         // Spotify: the music starts where the lyrics start, so they are exactly in sync
+          lyr.off = mine.clipStart != null ? mine.clipStart : spStart(mine, res.synced); if (lyr.cands && lyr.cands.length) { let bk = 0; lyr.cands.forEach((c, k) => { if (Math.abs(c - lyr.off) < Math.abs(lyr.cands[bk] - lyr.off)) bk = k; }); lyr.ci = bk; }
+          rewindow(true); showAdj(); setSyncLbl('Spotify · exact · playing ' + mmss(lyr.off) + ' to ' + mmss(lyr.off + 30) + ' of the song'); return; } }
+        const saved = loadSync(mine);
         if (saved != null && (lyr.note || lyr.approx)) { lyr.off = saved; lyr.user = true; rewindow(true); showAdj(); setSyncLbl('your timing'); return; }
         if (lyr.note) { lyr.off = startRule(mine.ms ? mine.ms / 1000 : res.dur, mine.src); if (lyr.cands && lyr.cands.length) { let bk = 0; lyr.cands.forEach((c, k) => { if (Math.abs(c - lyr.off) < Math.abs(lyr.cands[bk] - lyr.off)) bk = k; }); lyr.ci = bk; } }          // lyrics start where the preview starts: at once, nothing to wait for
         rewindow(true); showAdj();
@@ -2293,7 +2449,7 @@ body.rp-focus #rp-now { display:block; }
   return { group: g0, key, click, tick, readout,
     stop: () => { st.on = false; if (st.mode !== 'rest') st.mode = 'return'; render(); },
     demo: () => { if (!busy() && !st.on) startStop(); },
-    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['Loop the song', 'R', () => window.__rpLoopToggle()], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
+    panel: [['Search a song', '/', () => UI.focus()], ['Start / stop', 'space', startStop], ['Loop the song', 'R', () => window.__rpLoopToggle()], ['Spotify: connect / disconnect', '', () => SP.toggle()], ['Spotify: change Client ID', '', () => SP.setClient()], ['33⅓ rpm', '3', () => setSpeed(33.333)], ['45 rpm', '4', () => setSpeed(45)], ['Cue arm', 'C', cue], ['Pitch +', '↑', () => setPitch(st.pitch + 1)], ['Pitch −', '↓', () => setPitch(st.pitch - 1)], ['Default view', 'D', () => setView('default')], ['Top view', 'O', () => setView('top')], ['Front view', 'F', () => setView('front')], ['Lyrics view', 'V', () => NP.toggle()], ['Power saver', 'P', togglePower], ['Hide controls', 'H', () => setFocus(true)]],
     view: { target: W(110, 130, 22), dist: VIEW_DIST },
     info: '<h2>Record player</h2><p>Type any song or artist in the search bar and pick a result: the platter stops, the old record lifts off and flies away, the album sleeve pops out of the crate of records, the new record slides out of it and is lowered onto the spindle, then the platter spins up, the arm cues itself and the music plays. With no song chosen the blank record plays a built-in lo-fi loop. Songs play as real 30-second previews, and the arm tracks across the groove as it plays. Drag the record to spin or scratch it, drag the pitch slider or the volume knob, or drag the tonearm and drop it anywhere on the record to play from there. 33 / 45 change the speed. H hides every control and leaves just the player and the music. Needs an internet connection for search and audio.</p>',
     hint: '' };

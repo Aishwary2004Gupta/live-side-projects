@@ -2637,7 +2637,7 @@
               (height - treeHeight) * 0.5 + treeHeight * 0.04;
             cachedTreeWidth = treeWidth;
             const loops = 7.75;
-            const steps = 900;
+            const steps = 600;
             const points = [];
             treePoints = points;
             cachedTreeHeight = treeHeight;
@@ -2738,7 +2738,6 @@
 
               const { point, next } = item;
               const facing = (Math.cos(point.angle) + 1) * 0.5;
-              const upperAlpha = 0.48 + facing * 0.38;
               ctx.beginPath();
               ctx.moveTo(point.upper.x, point.upper.y);
               ctx.lineTo(next.upper.x, next.upper.y);
@@ -2758,79 +2757,60 @@
               ribbonFinish.addColorStop(0.82, "rgba(175, 107, 39, 0.98)");
               ribbonFinish.addColorStop(1, "rgba(115, 24, 19, 0.99)");
               ctx.fillStyle = ribbonFinish;
+              ctx.globalAlpha = 0.78 + facing * 0.22;
               ctx.fill();
-
-              ctx.strokeStyle = `rgba(255, 226, 145, ${(0.52 + facing * 0.4).toFixed(3)})`;
-              ctx.lineWidth = 1.15;
-              ctx.beginPath();
-              ctx.moveTo(point.upper.x, point.upper.y);
-              ctx.lineTo(next.upper.x, next.upper.y);
-              ctx.stroke();
-
-              ctx.strokeStyle = `rgba(222, 104, 51, ${(upperAlpha * 0.78).toFixed(3)})`;
-              ctx.lineWidth = 0.85;
-              ctx.beginPath();
-              ctx.moveTo(point.lower.x, point.lower.y);
-              ctx.lineTo(next.lower.x, next.lower.y);
-              ctx.stroke();
-
-              for (let line = -2; line <= 2; line++) {
-                const fraction = 0.5 + line * 0.16;
-                const startX =
-                  point.upper.x + (point.lower.x - point.upper.x) * fraction;
-                const startY =
-                  point.upper.y + (point.lower.y - point.upper.y) * fraction;
-                const endX =
-                  next.upper.x + (next.lower.x - next.upper.x) * fraction;
-                const endY =
-                  next.upper.y + (next.lower.y - next.upper.y) * fraction;
-                const alpha =
-                  line === 0 ? 0.18 + facing * 0.16 : 0.045 + facing * 0.05;
-                ctx.strokeStyle =
-                  Math.abs(line) % 2 === 0
-                    ? `rgba(255, 224, 142, ${alpha.toFixed(3)})`
-                    : `rgba(7, 37, 17, ${(alpha * 1.25).toFixed(3)})`;
-                ctx.lineWidth = line === 0 ? 0.72 : 0.46;
-                ctx.beginPath();
-                ctx.moveTo(startX, startY);
-                ctx.lineTo(endX, endY);
-                ctx.stroke();
-              }
-
-              if (
-                point.t > 0.025 &&
-                point.t < 0.98 &&
-                Math.round(point.t * steps) % 72 === 0
-              ) {
-                ctx.strokeStyle = `rgba(255, 220, 130, ${(0.2 + facing * 0.23).toFixed(3)})`;
-                ctx.lineWidth = 0.75;
-                ctx.beginPath();
-                ctx.moveTo(point.upper.x, point.upper.y);
-                ctx.lineTo(point.lower.x, point.lower.y);
-                ctx.stroke();
-              }
+              ctx.globalAlpha = 1;
             }
 
-            for (let line = -2; line <= 2; line++) {
+            ctx.beginPath();
+            points.forEach((point, index) => {
+              if (index === 0) ctx.moveTo(point.upper.x, point.upper.y);
+              else ctx.lineTo(point.upper.x, point.upper.y);
+            });
+            ctx.strokeStyle = "rgba(255, 226, 145, 0.86)";
+            ctx.lineWidth = 1.25;
+            ctx.stroke();
+
+            ctx.beginPath();
+            points.forEach((point, index) => {
+              if (index === 0) ctx.moveTo(point.lower.x, point.lower.y);
+              else ctx.lineTo(point.lower.x, point.lower.y);
+            });
+            ctx.strokeStyle = "rgba(222, 104, 51, 0.64)";
+            ctx.lineWidth = 0.95;
+            ctx.stroke();
+
+            for (let line = -1; line <= 1; line++) {
+              const fraction = 0.5 + line * 0.23;
               ctx.beginPath();
               points.forEach((point, index) => {
-                const fraction = line * 0.2;
                 const x =
                   point.upper.x +
-                  (point.lower.x - point.upper.x) * (0.5 + fraction);
+                  (point.lower.x - point.upper.x) * fraction;
                 const y =
                   point.upper.y +
-                  (point.lower.y - point.upper.y) * (0.5 + fraction);
+                  (point.lower.y - point.upper.y) * fraction;
                 if (index === 0) ctx.moveTo(x, y);
                 else ctx.lineTo(x, y);
               });
               ctx.strokeStyle =
                 line === 0
-                  ? "rgba(255, 226, 142, 0.32)"
-                  : "rgba(20, 72, 31, 0.48)";
-              ctx.lineWidth = line === 0 ? 0.9 : 0.6;
+                  ? "rgba(255, 224, 142, 0.28)"
+                  : "rgba(7, 37, 17, 0.42)";
+              ctx.lineWidth = line === 0 ? 0.8 : 0.65;
               ctx.stroke();
             }
+
+            ctx.beginPath();
+            points.forEach((point, index) => {
+              if (index > 0 && index < steps && index % 48 === 0) {
+                ctx.moveTo(point.upper.x, point.upper.y);
+                ctx.lineTo(point.lower.x, point.lower.y);
+              }
+            });
+            ctx.strokeStyle = "rgba(255, 220, 130, 0.32)";
+            ctx.lineWidth = 0.7;
+            ctx.stroke();
 
             if (sceneMode === "rotate") drawOrnaments(time, "front");
             const starRadius = treeHeight * 0.043;

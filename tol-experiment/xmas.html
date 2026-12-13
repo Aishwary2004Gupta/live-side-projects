@@ -1729,7 +1729,6 @@
           );
 
           const drawItems = [];
-          let cachedTreeWidth = 0;
 
           function drawXmasBackdrop(time, centerX, treeWidth, treeHeight) {
             const sky = ctx.createLinearGradient(0, 0, 0, height);
@@ -2517,7 +2516,6 @@
             const centerX = width * 0.5;
             const topY =
               (height - treeHeight) * 0.5 + treeHeight * 0.04;
-            cachedTreeWidth = treeWidth;
             const loops = 7.75;
             const steps = 600;
             const points = [];
@@ -2745,13 +2743,12 @@
         // AUDIO
         // ============================================================
         /**
-         * Synthesized Web Audio engine for glass marble clacks and crisp UI clicks.
-         * No external audio files required; respects `tolis-muted` in localStorage.
+         * Controls the reference soundtrack and crisp UI clicks.
          */
 
         const MUTE_KEY = "tolis-muted";
 
-        function createAudioEngine() {
+        function createAudioEngine(soundtrack) {
           let ctx = null;
           let isMuted = false;
           let lastClackTime = 0;
@@ -2761,6 +2758,8 @@
           } catch {
             isMuted = false;
           }
+
+          if (soundtrack) soundtrack.muted = isMuted;
 
           function ensureContext() {
             if (!ctx) {
@@ -2774,12 +2773,35 @@
             return ctx;
           }
 
+          function playSoundtrack() {
+            if (!soundtrack || isMuted) return;
+            const playback = soundtrack.play();
+            if (playback) {
+              playback.catch((error) => {
+                if (
+                  error.name !== "NotAllowedError" &&
+                  error.name !== "AbortError"
+                ) {
+                  console.error("Unable to play the reference soundtrack.", error);
+                }
+              });
+            }
+          }
+
           function unlock() {
-            if (!isMuted) ensureContext();
+            if (!isMuted) {
+              ensureContext();
+              playSoundtrack();
+            }
           }
 
           function setMuted(next) {
             isMuted = Boolean(next);
+            if (soundtrack) {
+              soundtrack.muted = isMuted;
+              if (isMuted) soundtrack.pause();
+              else playSoundtrack();
+            }
             try {
               localStorage.setItem(MUTE_KEY, isMuted ? "1" : "0");
             } catch {
@@ -2789,6 +2811,10 @@
           }
 
           function toggleMute() {
+            if (!isMuted && soundtrack && soundtrack.paused) {
+              unlock();
+              return isMuted;
+            }
             setMuted(!isMuted);
             if (!isMuted) playClick();
             return isMuted;
@@ -3285,6 +3311,7 @@
           document.querySelectorAll("[data-scene-mode]"),
         );
         const soundBtn = document.getElementById("sound-toggle");
+        const soundtrack = document.getElementById("soundtrack");
         const themeBtn = document.getElementById("theme-toggle");
         const shakeBtn = document.getElementById("shake-btn");
         const resetBtn = document.getElementById("reset-btn");
@@ -3298,7 +3325,8 @@
         titleEl.textContent = CONFIG.meta.title;
         instructionEl.textContent = CONFIG.meta.instruction;
 
-        const audio = createAudioEngine();
+        const audio = createAudioEngine(soundtrack);
+        audio.unlock();
         const sim = createSimulation(CONFIG);
         const renderer = createRenderer(canvas, snowCanvas, CONFIG);
         const soundControl = initSoundButton(soundBtn, audio);

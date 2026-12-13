@@ -251,9 +251,9 @@
         outline: none;
       }
 
-      .sound-toggle {
+      .sound-toggle,
+      .ornament-toggle {
         position: fixed;
-        left: 20px;
         bottom: 20px;
         display: inline-flex;
         align-items: center;
@@ -275,8 +275,18 @@
           background-color 0.15s ease;
       }
 
+      .sound-toggle {
+        left: 20px;
+      }
+
+      .ornament-toggle {
+        right: 20px;
+      }
+
       .sound-toggle:hover,
-      .sound-toggle:focus-visible {
+      .sound-toggle:focus-visible,
+      .ornament-toggle:hover,
+      .ornament-toggle:focus-visible {
         color: var(--text-hi);
         border-color: var(--line-md);
         background: rgba(20, 20, 21, 0.94);
@@ -289,6 +299,20 @@
 
       .sound-toggle-label {
         white-space: nowrap;
+      }
+
+      @media (max-width: 480px) {
+        .sound-toggle,
+        .ornament-toggle {
+          bottom: 14px;
+          padding: 5px 9px;
+          font-size: 12px;
+        }
+
+        .sound-toggle svg {
+          width: 26px;
+          height: 26px;
+        }
       }
 
       .hud-footer-right {
@@ -327,6 +351,7 @@
       <audio
         id="soundtrack"
         src="./xmas-soundtrack.mp3"
+        autoplay
         loop
         preload="auto"
       ></audio>
@@ -403,6 +428,16 @@
         aria-checked="true"
         title="Mute sound (M)"
       ></button>
+      <button
+        id="ornament-toggle"
+        class="ornament-toggle"
+        type="button"
+        aria-label="Show tree ornaments"
+        aria-pressed="false"
+        title="Show tree ornaments"
+      >
+        SHOW ORNAMENTS
+      </button>
 
       <svg
         id="cursor-overlay"
@@ -2490,6 +2525,38 @@
           }
 
           let rotateStartedAt = 0;
+          let ornamentsVisible = false;
+
+          function drawOrnaments(points, treeHeight, treeWidth, time) {
+            const count = 20;
+            for (let i = 0; i < count; i++) {
+              const t = 0.11 + ((i + 0.5) / count) * 0.78;
+              const point = points[Math.round(t * (points.length - 1))];
+              if (point.depth <= 0) continue;
+
+              const depthMix = clamp(point.depth / (treeWidth * 0.18), 0, 1);
+              const radius =
+                treeHeight * (0.014 + t * 0.012) * point.perspective;
+              const edge = i % 2 === 0 ? point.upper : point.lower;
+              const normalX = edge.x - point.x;
+              const normalY = edge.y - point.y;
+              const normalLength = Math.hypot(normalX, normalY) || 1;
+              drawChristmasBauble(
+                edge.x + (normalX / normalLength) * radius * 0.38,
+                edge.y + (normalY / normalLength) * radius * 0.38,
+                radius,
+                i + 3,
+                time,
+                point.angle,
+                0.58 + depthMix * 0.32,
+              );
+            }
+          }
+
+          function setOrnamentsVisible(visible) {
+            ornamentsVisible = Boolean(visible);
+            sceneCache = null;
+          }
 
           function setMode(mode) {
             if (
@@ -2536,11 +2603,11 @@
             const topY =
               (height - treeHeight) * 0.5 + treeHeight * 0.04;
             const loops = 7.75;
-            const steps = 600;
+            const steps = 480;
             const points = [];
             const rotationProgress =
               sceneMode === "rotate"
-                ? (time - rotateStartedAt) * 0.00028
+                ? (time - rotateStartedAt) * 0.00018
                 : 0;
             drawXmasBackdrop(time, centerX, treeWidth, treeHeight);
 
@@ -2622,11 +2689,11 @@
             ctx.lineCap = "round";
             ctx.lineJoin = "round";
             const ribbonShades = [
-              "#0b3c1b",
-              "#104c20",
-              "#155d26",
-              "#1d6b2b",
-              "#2a7b34",
+              "#145126",
+              "#1a5c2b",
+              "#216a31",
+              "#2a7936",
+              "#35883e",
             ];
             const undersideShades = [
               "#33110f",
@@ -2701,26 +2768,18 @@
             ctx.lineWidth = 0.95;
             ctx.stroke();
 
-            for (let line = -1; line <= 1; line++) {
-              const fraction = 0.5 + line * 0.23;
-              ctx.beginPath();
-              points.forEach((point, index) => {
-                const x =
-                  point.upper.x +
-                  (point.lower.x - point.upper.x) * fraction;
-                const y =
-                  point.upper.y +
-                  (point.lower.y - point.upper.y) * fraction;
-                if (index === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-              });
-              ctx.strokeStyle =
-                line === 0
-                  ? "rgba(255, 224, 142, 0.28)"
-                  : "rgba(7, 37, 17, 0.42)";
-              ctx.lineWidth = line === 0 ? 0.8 : 0.65;
-              ctx.stroke();
-            }
+            ctx.beginPath();
+            points.forEach((point, index) => {
+              const x =
+                point.upper.x + (point.lower.x - point.upper.x) * 0.5;
+              const y =
+                point.upper.y + (point.lower.y - point.upper.y) * 0.5;
+              if (index === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            });
+            ctx.strokeStyle = "rgba(255, 224, 142, 0.2)";
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
 
             ctx.beginPath();
             points.forEach((point, index) => {
@@ -2732,6 +2791,10 @@
             ctx.strokeStyle = "rgba(255, 220, 130, 0.32)";
             ctx.lineWidth = 0.7;
             ctx.stroke();
+
+            if (ornamentsVisible) {
+              drawOrnaments(points, treeHeight, treeWidth, time);
+            }
 
             const starRadius = treeHeight * 0.043;
             const starY = Math.max(
@@ -2754,6 +2817,7 @@
             resize,
             render,
             setMode,
+            setOrnamentsVisible,
             screenToWorld,
           };
         }
@@ -2765,18 +2829,10 @@
          * Controls the reference soundtrack and crisp UI clicks.
          */
 
-        const MUTE_KEY = "tolis-muted";
-
         function createAudioEngine(soundtrack) {
           let ctx = null;
           let isMuted = false;
           let lastClackTime = 0;
-
-          try {
-            isMuted = localStorage.getItem(MUTE_KEY) === "1";
-          } catch {
-            isMuted = false;
-          }
 
           if (soundtrack) soundtrack.muted = isMuted;
 
@@ -2820,11 +2876,6 @@
               soundtrack.muted = isMuted;
               if (isMuted) soundtrack.pause();
               else playSoundtrack();
-            }
-            try {
-              localStorage.setItem(MUTE_KEY, isMuted ? "1" : "0");
-            } catch {
-              // ignore storage failures
             }
             if (!isMuted) ensureContext();
           }
@@ -3017,7 +3068,7 @@
         /**
          * Builds the animated 16x16 pixel speaker SVG and wires up mute toggling.
          */
-        function initSoundButton(btn, audio) {
+        function initSoundButton(btn, audio, soundtrack) {
           const svg = document.createElementNS(SVG_NS, "svg");
           svg.setAttribute("width", "32");
           svg.setAttribute("height", "32");
@@ -3057,10 +3108,20 @@
 
           function syncState() {
             const muted = audio.isMuted();
+            const needsUserGesture =
+              !muted && soundtrack.paused && !soundtrack.error;
+            const labelText = muted
+              ? "UNMUTE"
+              : needsUserGesture
+                ? "PLAY SOUND"
+                : "MUTE SOUND";
             btn.setAttribute("aria-checked", String(!muted));
-            btn.setAttribute("aria-label", muted ? "Unmute sound" : "Mute sound");
-            btn.title = muted ? "Unmute sound (M)" : "Mute sound (M)";
-            label.textContent = muted ? "UNMUTE" : "MUTE SOUND";
+            btn.setAttribute(
+              "aria-label",
+              muted ? "Unmute sound" : needsUserGesture ? "Play sound" : "Mute sound",
+            );
+            btn.title = `${labelText} (M)`;
+            label.textContent = labelText;
             const pts = muted ? MUTE_X_PIXELS : WAVE_PIXELS;
             for (let i = 0; i < dynRects.length; i++) {
               dynRects[i].setAttribute("x", String(pts[i][0]));
@@ -3069,10 +3130,17 @@
             }
           }
 
+          soundtrack.addEventListener("play", syncState);
+          soundtrack.addEventListener("pause", syncState);
+          soundtrack.addEventListener("error", syncState);
           syncState();
           btn.addEventListener("click", (e) => {
             e.stopPropagation();
-            audio.toggleMute();
+            if (!audio.isMuted() && soundtrack.paused && !soundtrack.error) {
+              audio.unlock();
+            } else {
+              audio.toggleMute();
+            }
             syncState();
           });
 
@@ -3332,6 +3400,7 @@
         );
         const soundBtn = document.getElementById("sound-toggle");
         const soundtrack = document.getElementById("soundtrack");
+        const ornamentBtn = document.getElementById("ornament-toggle");
         const themeBtn = document.getElementById("theme-toggle");
         const shakeBtn = document.getElementById("shake-btn");
         const resetBtn = document.getElementById("reset-btn");
@@ -3349,8 +3418,25 @@
         audio.unlock();
         const sim = createSimulation(CONFIG);
         const renderer = createRenderer(canvas, snowCanvas, CONFIG);
-        const soundControl = initSoundButton(soundBtn, audio);
+        const soundControl = initSoundButton(soundBtn, audio, soundtrack);
         const cursorControl = initCursorOverlay(cursorOverlay);
+        let ornamentsVisible = false;
+
+        ornamentBtn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          ornamentsVisible = !ornamentsVisible;
+          renderer.setOrnamentsVisible(ornamentsVisible);
+          ornamentBtn.textContent = ornamentsVisible
+            ? "HIDE ORNAMENTS"
+            : "SHOW ORNAMENTS";
+          ornamentBtn.setAttribute("aria-pressed", String(ornamentsVisible));
+          ornamentBtn.setAttribute(
+            "aria-label",
+            `${ornamentsVisible ? "Hide" : "Show"} tree ornaments`,
+          );
+          ornamentBtn.title = `${ornamentsVisible ? "Hide" : "Show"} tree ornaments`;
+          audio.unlock();
+        });
 
         function setSceneMode(mode) {
           renderer.setMode(mode);

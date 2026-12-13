@@ -7,10 +7,10 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <meta name="theme-color" content="#080809" />
-    <title>TOLIS — GLASS TREE</title>
+    <title>XMAS — GLASS TREE</title>
     <meta
       name="description"
-      content="A luminous glass ribbon tree in a field of stars"
+      content="A rotating green and gold glass ribbon Christmas tree"
     />
     <link
       rel="icon"
@@ -118,6 +118,7 @@
       }
 
       .scene-mode-controls {
+        display: none;
         position: fixed;
         top: 13px;
         left: 13px;
@@ -1707,7 +1708,7 @@
           let width = 1;
           let height = 1;
           let dpr = 1;
-          let sceneMode = "still";
+          let sceneMode = "rotate";
           let snowflakes = [];
           let previousSnowTime = null;
           let projector = createProjector(
@@ -1720,17 +1721,131 @@
           const drawItems = [];
           let cachedTreeWidth = 0;
 
+          function drawXmasBackdrop(time, centerX, treeWidth, treeHeight) {
+            const sky = ctx.createLinearGradient(0, 0, 0, height);
+            sky.addColorStop(0, "#020203");
+            sky.addColorStop(0.55, "#080809");
+            sky.addColorStop(0.68, "#171412");
+            sky.addColorStop(1, "#080706");
+            ctx.fillStyle = sky;
+            ctx.fillRect(0, 0, width, height);
+
+            const halo = ctx.createRadialGradient(
+              centerX,
+              height * 0.53,
+              0,
+              centerX,
+              height * 0.58,
+              Math.max(width, height) * 0.55,
+            );
+            halo.addColorStop(0, "rgba(95, 78, 42, 0.16)");
+            halo.addColorStop(0.42, "rgba(48, 37, 22, 0.08)");
+            halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+            ctx.fillStyle = halo;
+            ctx.fillRect(0, 0, width, height);
+
+            const horizon = height * 0.62;
+            const floor = ctx.createLinearGradient(0, horizon, 0, height);
+            floor.addColorStop(0, "rgba(31, 26, 22, 0.72)");
+            floor.addColorStop(0.25, "rgba(28, 23, 19, 0.92)");
+            floor.addColorStop(1, "rgba(7, 6, 5, 0.98)");
+            ctx.fillStyle = floor;
+            ctx.fillRect(0, horizon, width, height - horizon);
+
+            const amberGlow = ctx.createRadialGradient(
+              centerX - treeWidth * 0.27,
+              height * 0.88,
+              0,
+              centerX - treeWidth * 0.27,
+              height * 0.88,
+              treeWidth * 1.05,
+            );
+            amberGlow.addColorStop(0, "rgba(255, 163, 48, 0.36)");
+            amberGlow.addColorStop(0.34, "rgba(222, 110, 30, 0.15)");
+            amberGlow.addColorStop(1, "rgba(180, 90, 20, 0)");
+            ctx.fillStyle = amberGlow;
+            ctx.fillRect(0, horizon, width, height - horizon);
+
+            const redGlow = ctx.createRadialGradient(
+              centerX + treeWidth * 0.2,
+              height * 0.87,
+              0,
+              centerX + treeWidth * 0.2,
+              height * 0.87,
+              treeWidth * 0.78,
+            );
+            redGlow.addColorStop(0, "rgba(206, 44, 20, 0.22)");
+            redGlow.addColorStop(1, "rgba(130, 20, 8, 0)");
+            ctx.fillStyle = redGlow;
+            ctx.fillRect(0, horizon, width, height - horizon);
+
+            ctx.save();
+            ctx.lineWidth = 0.7;
+            for (let row = 1; row <= 8; row++) {
+              const progress = row / 8;
+              const y =
+                horizon + (height - horizon) * Math.pow(progress, 1.45);
+              ctx.strokeStyle = `rgba(204, 169, 120, ${(0.06 + progress * 0.08).toFixed(3)})`;
+              ctx.beginPath();
+              ctx.moveTo(0, y);
+              ctx.lineTo(width, y);
+              ctx.stroke();
+            }
+            for (let column = -7; column <= 7; column++) {
+              const bottomX = centerX + column * width * 0.13;
+              ctx.strokeStyle =
+                column % 2 === 0
+                  ? "rgba(205, 171, 126, 0.13)"
+                  : "rgba(205, 171, 126, 0.075)";
+              ctx.beginPath();
+              ctx.moveTo(centerX, horizon);
+              ctx.lineTo(bottomX, height);
+              ctx.stroke();
+            }
+            ctx.restore();
+
+            const shadow = ctx.createRadialGradient(
+              centerX,
+              height * 0.9,
+              treeWidth * 0.08,
+              centerX,
+              height * 0.9,
+              treeWidth * 0.82,
+            );
+            shadow.addColorStop(0, "rgba(0, 0, 0, 0.75)");
+            shadow.addColorStop(0.38, "rgba(0, 0, 0, 0.35)");
+            shadow.addColorStop(1, "rgba(0, 0, 0, 0)");
+            ctx.fillStyle = shadow;
+            ctx.beginPath();
+            ctx.ellipse(
+              centerX,
+              height * 0.9,
+              treeWidth * 0.84,
+              treeHeight * 0.055,
+              0,
+              0,
+              Math.PI * 2,
+            );
+            ctx.fill();
+
+            const warmLight = 0.72 + Math.sin(time * 0.002) * 0.04;
+            ctx.fillStyle = `rgba(255, 188, 80, ${warmLight * 0.035})`;
+            ctx.fillRect(0, horizon, width, height - horizon);
+          }
+
           function resetSnow() {
-            const count = clamp(Math.round((width * height) / 6000), 70, 180);
+            const count = clamp(Math.round((width * height) / 2200), 220, 420);
+            const snowWidth = width * 0.62;
+            const snowLeft = (width - snowWidth) * 0.5;
             snowflakes = Array.from({ length: count }, () => ({
-              x: Math.random() * width,
-              y: Math.random() * height,
-              radius: 0.6 + Math.random() * 1.7,
-              speed: 20 + Math.random() * 42,
-              drift: -9 + Math.random() * 18,
-              sway: 3 + Math.random() * 10,
+              x: snowLeft + Math.random() * snowWidth,
+              y: Math.random() * height * 0.76,
+              radius: 0.35 + Math.random() * 1.1,
+              speed: 8 + Math.random() * 18,
+              drift: -5 + Math.random() * 10,
+              sway: 2 + Math.random() * 7,
               phase: Math.random() * Math.PI * 2,
-              opacity: 0.25 + Math.random() * 0.55,
+              opacity: 0.24 + Math.random() * 0.7,
             }));
             previousSnowTime = null;
           }
@@ -1746,19 +1861,23 @@
             snowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
             snowCtx.clearRect(0, 0, width, height);
             snowCtx.fillStyle = "#fff";
+            const snowWidth = width * 0.62;
+            const snowLeft = (width - snowWidth) * 0.5;
+            const snowRight = snowLeft + snowWidth;
             for (const flake of snowflakes) {
               flake.y += flake.speed * delta;
               flake.x +=
                 (flake.drift +
                   Math.sin(time * 0.0006 + flake.phase) * flake.sway) *
                 delta;
-              if (flake.y > height + flake.radius) {
+              if (flake.y > height * 0.78 + flake.radius) {
                 flake.y = -flake.radius;
-                flake.x = Math.random() * width;
+                flake.x = snowLeft + Math.random() * snowWidth;
               }
-              if (flake.x < -flake.radius) flake.x = width + flake.radius;
-              else if (flake.x > width + flake.radius) {
-                flake.x = -flake.radius;
+              if (flake.x < snowLeft - flake.radius) {
+                flake.x = snowRight + flake.radius;
+              } else if (flake.x > snowRight + flake.radius) {
+                flake.x = snowLeft - flake.radius;
               }
 
               snowCtx.globalAlpha = flake.opacity;
@@ -2172,61 +2291,185 @@
             ctx.restore();
           }
 
+          function drawChristmasBauble(
+            x,
+            y,
+            radius,
+            seed,
+            time,
+            rotation = 0,
+            opacity = 1,
+          ) {
+            const gold = seed % 2 === 0;
+            ctx.save();
+            ctx.globalAlpha *= opacity;
+            ctx.translate(x, y);
+            ctx.rotate(rotation);
+
+            const shell = ctx.createRadialGradient(
+              -radius * 0.36,
+              -radius * 0.42,
+              radius * 0.04,
+              radius * 0.12,
+              radius * 0.16,
+              radius * 1.15,
+            );
+            if (gold) {
+              shell.addColorStop(0, "#fff5c9");
+              shell.addColorStop(0.18, "#e5bd53");
+              shell.addColorStop(0.52, "#a9781d");
+              shell.addColorStop(0.82, "#51320d");
+              shell.addColorStop(1, "#1c1007");
+            } else {
+              shell.addColorStop(0, "#fff0d0");
+              shell.addColorStop(0.16, "#e54228");
+              shell.addColorStop(0.46, "#a70d13");
+              shell.addColorStop(0.82, "#4b060a");
+              shell.addColorStop(1, "#1d0407");
+            }
+
+            ctx.shadowColor = gold
+              ? "rgba(255, 202, 92, 0.55)"
+              : "rgba(255, 70, 38, 0.42)";
+            ctx.shadowBlur = radius * 0.38;
+            ctx.fillStyle = shell;
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(0, 0, radius * 0.96, 0, Math.PI * 2);
+            ctx.clip();
+            for (let stripe = -2; stripe <= 2; stripe++) {
+              const offset = stripe * radius * 0.32;
+              ctx.beginPath();
+              ctx.moveTo(offset, -radius * 0.88);
+              ctx.bezierCurveTo(
+                offset - radius * 0.16,
+                -radius * 0.4,
+                offset + radius * 0.16,
+                radius * 0.38,
+                offset,
+                radius * 0.88,
+              );
+              ctx.strokeStyle =
+                (stripe + (gold ? 1 : 0)) % 2 === 0
+                  ? "rgba(255, 226, 151, 0.88)"
+                  : "rgba(71, 18, 8, 0.5)";
+              ctx.lineWidth = Math.max(0.8, radius * 0.12);
+              ctx.stroke();
+            }
+
+            const gloss = ctx.createLinearGradient(
+              -radius * 0.72,
+              -radius * 0.5,
+              radius * 0.48,
+              radius * 0.66,
+            );
+            gloss.addColorStop(0, "rgba(255, 255, 255, 0.7)");
+            gloss.addColorStop(0.22, "rgba(255, 248, 218, 0.14)");
+            gloss.addColorStop(0.58, "rgba(255, 255, 255, 0)");
+            gloss.addColorStop(1, "rgba(255, 255, 255, 0.12)");
+            ctx.fillStyle = gloss;
+            ctx.beginPath();
+            ctx.ellipse(
+              -radius * 0.3,
+              -radius * 0.1,
+              radius * 0.2,
+              radius * 0.72,
+              -0.28,
+              0,
+              Math.PI * 2,
+            );
+            ctx.fill();
+            ctx.restore();
+
+            const cap = ctx.createLinearGradient(
+              0,
+              -radius * 1.16,
+              0,
+              -radius * 0.82,
+            );
+            cap.addColorStop(0, "#fff0aa");
+            cap.addColorStop(0.45, "#b8832d");
+            cap.addColorStop(1, "#4c2b10");
+            ctx.fillStyle = cap;
+            ctx.fillRect(-radius * 0.21, -radius * 1.08, radius * 0.42, radius * 0.22);
+            ctx.strokeStyle = "rgba(255, 237, 177, 0.9)";
+            ctx.lineWidth = Math.max(0.65, radius * 0.035);
+            ctx.beginPath();
+            ctx.arc(0, -radius * 1.12, radius * 0.12, Math.PI, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.strokeStyle = "rgba(255, 241, 192, 0.82)";
+            ctx.lineWidth = Math.max(0.7, radius * 0.045);
+            ctx.beginPath();
+            ctx.arc(0, 0, radius * 0.96, -2.35, -1.95);
+            ctx.stroke();
+            ctx.fillStyle = "rgba(255, 255, 244, 0.92)";
+            ctx.beginPath();
+            ctx.arc(
+              -radius * 0.39,
+              -radius * 0.5,
+              Math.max(0.8, radius * 0.075),
+              0,
+              Math.PI * 2,
+            );
+            ctx.fill();
+            ctx.restore();
+          }
+
           function drawTreeStar(cx, cy, radius) {
             ctx.save();
-            ctx.shadowColor = "rgba(255,255,255,0.9)";
-            ctx.shadowBlur = radius * 0.8;
-            const points = [
-              [0, -1.05],
-              [0.12, -0.12],
-              [1, 0],
-              [0.12, 0.12],
-              [0, 1.05],
-              [-0.12, 0.12],
-              [-1, 0],
-              [-0.12, -0.12],
-            ];
+            ctx.translate(cx, cy);
+            ctx.rotate(-Math.PI / 2);
+            ctx.shadowColor = "rgba(255, 112, 33, 0.88)";
+            ctx.shadowBlur = radius * 0.95;
             ctx.beginPath();
-            points.forEach(([px, py], index) => {
-              const x = cx + px * radius;
-              const y = cy + py * radius;
-              if (index === 0) ctx.moveTo(x, y);
+            for (let i = 0; i < 10; i++) {
+              const angle = (i * Math.PI) / 5;
+              const pointRadius = i % 2 === 0 ? radius : radius * 0.43;
+              const x = Math.cos(angle) * pointRadius;
+              const y = Math.sin(angle) * pointRadius;
+              if (i === 0) ctx.moveTo(x, y);
               else ctx.lineTo(x, y);
-            });
+            }
             ctx.closePath();
             const starFill = ctx.createRadialGradient(
-              cx,
-              cy,
               0,
-              cx,
-              cy,
+              0,
+              0,
+              0,
+              0,
               radius,
             );
-            starFill.addColorStop(0, "rgba(255,255,255,0.98)");
-            starFill.addColorStop(0.13, "rgba(245,245,250,0.88)");
-            starFill.addColorStop(1, "rgba(205,205,215,0.05)");
+            starFill.addColorStop(0, "#fff5bf");
+            starFill.addColorStop(0.3, "#e9a43c");
+            starFill.addColorStop(1, "#812b1d");
             ctx.fillStyle = starFill;
             ctx.fill();
-            ctx.strokeStyle = "rgba(255,255,255,0.88)";
-            ctx.lineWidth = 0.9;
+            ctx.strokeStyle = "rgba(255, 222, 130, 0.96)";
+            ctx.lineWidth = Math.max(1, radius * 0.045);
             ctx.stroke();
-            ctx.shadowBlur = 0;
-            ctx.strokeStyle = "rgba(255,255,255,0.6)";
-            ctx.lineWidth = 0.7;
+            ctx.shadowBlur = 0.2;
+            ctx.strokeStyle = "rgba(255, 224, 142, 0.85)";
+            ctx.lineWidth = Math.max(0.7, radius * 0.035);
             ctx.beginPath();
-            ctx.moveTo(cx, cy - radius * 1.24);
-            ctx.lineTo(cx, cy + radius * 1.28);
-            ctx.moveTo(cx - radius * 1.28, cy);
-            ctx.lineTo(cx + radius * 1.28, cy);
+            ctx.moveTo(0, -radius * 1.32);
+            ctx.lineTo(0, radius * 1.32);
+            ctx.moveTo(-radius * 1.22, 0);
+            ctx.lineTo(radius * 1.22, 0);
             ctx.stroke();
             ctx.restore();
           }
 
-          const initialOrnamentCount = 12;
-          const initialOrnamentProgress = [
-            0, 0.08, 0.14, 0.2, 0.26, 0.33, 0.55, 0.657, 0.714, 0.77, 0.829,
-            0.887,
-          ];
+          const initialOrnamentCount = 18;
+          const initialOrnamentProgress = Array.from(
+            { length: initialOrnamentCount },
+            (_, index) => index / initialOrnamentCount,
+          );
           let treePoints = null;
           let cachedTreeHeight = 0;
           let ornaments = null;
@@ -2296,7 +2539,7 @@
                 return;
               }
               const radius =
-                cachedTreeHeight * (0.019 + t * 0.026) * point.perspective;
+                cachedTreeHeight * (0.017 + t * 0.016) * point.perspective;
               const side = ornament.side;
               const outer = side > 0 ? point.upper : point.lower;
               const inner = side > 0 ? point.lower : point.upper;
@@ -2329,13 +2572,12 @@
                 0.68,
                 0.94,
               );
-              const ornamentTime = sceneMode === "flow" ? time : 0;
-              drawGlassSphere(
+              drawChristmasBauble(
                 x,
                 edge.y,
                 radius,
                 ornament.seed,
-                ornamentTime,
+                time,
                 rotation,
                 opacity,
               );
@@ -2383,10 +2625,10 @@
             ctx.fillStyle = "#000";
             ctx.fillRect(0, 0, width, height);
 
-            const treeHeight = Math.min(height * 0.86, width * 1.22);
-            const treeWidth = Math.min(width * 0.86, treeHeight * 0.8);
+            const treeHeight = Math.min(height * 0.72, width * 1.22);
+            const treeWidth = Math.min(width * 0.39, treeHeight * 0.85);
             const centerX = width * 0.5;
-            const topY = (height - treeHeight) * 0.5 + treeHeight * 0.04;
+            const topY = (height - treeHeight) * 0.5 + treeHeight * 0.08;
             cachedTreeWidth = treeWidth;
             const loops = 7.75;
             const steps = 300;
@@ -2395,15 +2637,15 @@
             cachedTreeHeight = treeHeight;
             const rotationProgress =
               sceneMode === "rotate"
-                ? (time - rotateStartedAt) * 0.0005
+                ? (time - rotateStartedAt) * 0.00028
                 : 0;
+            drawXmasBackdrop(time, centerX, treeWidth, treeHeight);
 
             for (let i = 0; i <= steps; i++) {
               const t = i / steps;
               const angle =
                 t * loops * Math.PI * 2 + Math.sin(t * Math.PI * 2) * 0.12;
-              const viewAngle =
-                angle + rotationProgress * Math.pow(t, 1.15);
+              const viewAngle = angle + rotationProgress;
               const radius =
                 treeWidth *
                 0.49 *
@@ -2570,7 +2812,7 @@
             }
 
             if (sceneMode === "rotate") drawOrnaments(time, "front");
-            const starRadius = treeHeight * 0.073;
+            const starRadius = treeHeight * 0.06;
             const starY = Math.max(
               starRadius * 1.25,
               topY + treeHeight * 0.015,
@@ -3177,7 +3419,7 @@
             setSceneMode(button.dataset.sceneMode);
           });
         });
-        setSceneMode("still");
+        setSceneMode("rotate");
 
         let currentTheme = "dark";
         let hudVisible = true;

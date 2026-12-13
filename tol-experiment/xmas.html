@@ -2722,8 +2722,6 @@
                   (0.35 + 0.65 * Math.sin(time * 0.0012 + i * 2.3)) * 0.68,
               });
             }
-            ribbonItems.sort((a, b) => a.z - b.z);
-
             if (sceneMode === "rotate") drawOrnaments(time, "back");
             ctx.lineCap = "round";
             ctx.lineJoin = "round";
@@ -2734,28 +2732,59 @@
               "#1d6b2b",
               "#2a7b34",
             ];
+            const undersideShades = [
+              "#33110f",
+              "#541715",
+              "#782018",
+              "#9a2720",
+              "#b34225",
+            ];
+            const ribbonPaths = ribbonShades.map(() => new Path2D());
+            const undersidePaths = undersideShades.map(() => new Path2D());
+            const sparkleItems = [];
             for (const item of ribbonItems) {
               if (item.type === "sparkle") {
-                ctx.fillStyle = `rgba(255, 222, 150, ${item.alpha.toFixed(3)})`;
-                ctx.beginPath();
-                ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2);
-                ctx.fill();
+                sparkleItems.push(item);
                 continue;
               }
 
               const { point, next } = item;
               const facing = (Math.cos(point.angle) + 1) * 0.5;
+              const shade = Math.round(facing * (ribbonShades.length - 1));
+              const surface = ribbonPaths[shade];
+              surface.moveTo(point.upper.x, point.upper.y);
+              surface.lineTo(next.upper.x, next.upper.y);
+              surface.lineTo(next.lower.x, next.lower.y);
+              surface.lineTo(point.lower.x, point.lower.y);
+              surface.closePath();
+
+              const pointUnder = {
+                x: point.upper.x + (point.lower.x - point.upper.x) * 0.78,
+                y: point.upper.y + (point.lower.y - point.upper.y) * 0.78,
+              };
+              const nextUnder = {
+                x: next.upper.x + (next.lower.x - next.upper.x) * 0.78,
+                y: next.upper.y + (next.lower.y - next.upper.y) * 0.78,
+              };
+              const underside = undersidePaths[shade];
+              underside.moveTo(pointUnder.x, pointUnder.y);
+              underside.lineTo(nextUnder.x, nextUnder.y);
+              underside.lineTo(next.lower.x, next.lower.y);
+              underside.lineTo(point.lower.x, point.lower.y);
+              underside.closePath();
+            }
+
+            for (let shade = 0; shade < ribbonPaths.length; shade++) {
+              ctx.fillStyle = ribbonShades[shade];
+              ctx.fill(ribbonPaths[shade]);
+              ctx.fillStyle = undersideShades[shade];
+              ctx.fill(undersidePaths[shade]);
+            }
+            for (const item of sparkleItems) {
+              ctx.fillStyle = `rgba(255, 222, 150, ${item.alpha.toFixed(3)})`;
               ctx.beginPath();
-              ctx.moveTo(point.upper.x, point.upper.y);
-              ctx.lineTo(next.upper.x, next.upper.y);
-              ctx.lineTo(next.lower.x, next.lower.y);
-              ctx.lineTo(point.lower.x, point.lower.y);
-              ctx.closePath();
-              ctx.fillStyle =
-                ribbonShades[Math.round(facing * (ribbonShades.length - 1))];
-              ctx.globalAlpha = 0.78 + facing * 0.22;
+              ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2);
               ctx.fill();
-              ctx.globalAlpha = 1;
             }
 
             ctx.beginPath();

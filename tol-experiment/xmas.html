@@ -1898,7 +1898,7 @@
           }
 
           function resetSnow() {
-            const count = clamp(Math.round((width * height) / 1900), 240, 600);
+            const count = clamp(Math.round((width * height) / 1200), 360, 800);
             snowflakes = Array.from({ length: count }, () => ({
               x: Math.random() * width,
               y: Math.random() * height,
@@ -1923,6 +1923,7 @@
             snowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
             snowCtx.clearRect(0, 0, width, height);
             snowCtx.fillStyle = "#fff";
+            const snowPaths = Array.from({ length: 6 }, () => new Path2D());
             for (const flake of snowflakes) {
               flake.y += flake.speed * delta;
               flake.x +=
@@ -1939,10 +1940,22 @@
                 flake.x = -flake.radius;
               }
 
-              snowCtx.globalAlpha = flake.opacity;
-              snowCtx.beginPath();
-              snowCtx.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
-              snowCtx.fill();
+              const bucket = Math.min(
+                snowPaths.length - 1,
+                Math.floor(flake.opacity * snowPaths.length),
+              );
+              snowPaths[bucket].moveTo(flake.x + flake.radius, flake.y);
+              snowPaths[bucket].arc(
+                flake.x,
+                flake.y,
+                flake.radius,
+                0,
+                Math.PI * 2,
+              );
+            }
+            for (let i = 0; i < snowPaths.length; i++) {
+              snowCtx.globalAlpha = (i + 0.5) / snowPaths.length;
+              snowCtx.fill(snowPaths[i]);
             }
             snowCtx.restore();
           }
@@ -2674,11 +2687,10 @@
             ctx.fillStyle = "#000";
             ctx.fillRect(0, 0, width, height);
 
-            const treeHeight = Math.min(height * 0.75, width * 1.22);
+            const treeHeight = Math.min(height * 0.72, width * 1.22);
             const treeWidth = Math.min(width * 0.62, treeHeight * 0.88);
             const centerX = width * 0.5;
-            const topY =
-              (height - treeHeight) * 0.5 + treeHeight * 0.015;
+            const topY = height * 0.14;
             const loops = 7.75;
             const steps = 360;
             const points = [];

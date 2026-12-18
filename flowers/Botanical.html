@@ -110,6 +110,7 @@ function rand() { _s = (_s * 1664525 + 1013904223) >>> 0; return _s / 4294967296
 const rnd = (a, b) => a + rand() * (b - a);
 const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
 const smooth = (a, b, x) => { x = clamp((x - a) / (b - a)); return x * x * (3 - 2 * x); };
+const easeOut = x => 1 - Math.pow(1 - clamp(x), 3);
 const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -1227,20 +1228,6 @@ function applyFlowerGeometry(key) {
   if (!meta) return;
   currentFlower = key;
 
-  badgeEl.style.opacity = '0';
-  badgeEl.style.transform = 'translateX(-50%) translateY(-4px)';
-  setTimeout(() => {
-    badgeEl.textContent = meta.label;
-    badgeEl.style.opacity = '1';
-    badgeEl.style.transform = 'translateX(-50%) translateY(0)';
-  }, 140);
-
-  document.querySelectorAll('.pill').forEach(btn => {
-    const active = btn.dataset.flower === key;
-    btn.classList.toggle('active', active);
-    if (active) btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-  });
-
   seedRng(20261110);
   clearBuffers();
   meta.build();
@@ -1256,6 +1243,12 @@ function transitionToFlower(key, dir = 1.0) {
   if (key === currentFlower && bloom.phase === 'idle') return;
   bloom.dir = dir;
   bloom.pendingKey = key;
+  badgeEl.textContent = FLOWER_META[key].label;
+  document.querySelectorAll('.pill').forEach(btn => {
+    const active = btn.dataset.flower === key;
+    btn.classList.toggle('active', active);
+    if (active) btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  });
   // If already mid-close, keep closing; otherwise fold current flower inward first
   if (bloom.phase !== 'closing') {
     bloom.phase = 'closing';
@@ -1375,8 +1368,8 @@ function frameLoop(now) {
 
   // Advance bloom transition state machine
   if (bloom.phase === 'closing') {
-    bloom.phaseProgress = Math.min(1.0, bloom.phaseProgress + dt / 0.68);
-    bloom.progress = bloom.phaseStart * (1.0 - smooth(0.0, 1.0, bloom.phaseProgress));
+    bloom.phaseProgress = Math.min(1.0, bloom.phaseProgress + dt / 0.28);
+    bloom.progress = bloom.phaseStart * (1.0 - easeOut(bloom.phaseProgress));
     if (bloom.phaseProgress >= 1.0) {
       bloom.progress = 0.0;
       if (bloom.pendingKey) {
@@ -1388,8 +1381,8 @@ function frameLoop(now) {
       bloom.phaseStart = 0.0;
     }
   } else if (bloom.phase === 'opening') {
-    bloom.phaseProgress = Math.min(1.0, bloom.phaseProgress + dt / 1.25);
-    bloom.progress = bloom.phaseStart + (1.0 - bloom.phaseStart) * smooth(0.0, 1.0, bloom.phaseProgress);
+    bloom.phaseProgress = Math.min(1.0, bloom.phaseProgress + dt / 0.85);
+    bloom.progress = bloom.phaseStart + (1.0 - bloom.phaseStart) * easeOut(bloom.phaseProgress);
     if (bloom.phaseProgress >= 1.0) {
       bloom.progress = 1.0;
       bloom.phase = 'idle';

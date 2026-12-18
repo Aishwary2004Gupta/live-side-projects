@@ -1232,15 +1232,21 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     // ═════ the clip player shared by every platform ═════
     let driver = null, curT = null, started = false, starting = null, playing = false, failed = false;
     let posMs = 0, stamp = 0, clipStart = 0, pendingOffset = 0, muted = false, wantVol = 1, lastVol = -1, lastVolAt = 0, endTimer = 0, pendingSeek = null, seekTimer = 0;
-    const startSec = () => { const f = window.__rpClipStart ? window.__rpClipStart(curT) : null; return f != null ? f : (curT && curT.clipStart != null ? curT.clipStart : 30); };
+    const isFull = () => !!(curT && curT.full);                                      // songs from connected platforms play in full; only the free previews are 30-second clips
+    const startSec = () => { if (isFull()) return 0; const f = window.__rpClipStart ? window.__rpClipStart(curT) : null; return f != null ? f : (curT && curT.clipStart != null ? curT.clipStart : 30); };
     const posSec = () => (playing ? (posMs + now() - stamp) / 1000 : posMs / 1000);
-    const total = () => (curT && curT.ms ? curT.ms / 1000 : Infinity);
-    const dur = () => Math.max(5, Math.min(30, total() - (started ? clipStart : startSec())));
+    const total = () => { if (curT && curT.ms) return curT.ms / 1000; const d = driver && driver.duration ? driver.duration() : 0; return d > 1 ? d : Infinity; };
+    const dur = () => (isFull() ? (isFinite(total()) ? total() : NaN) : Math.max(5, Math.min(30, total() - (started ? clipStart : startSec()))));
     function report(sec, isPlaying) { if (!curT || !started) return; posMs = sec * 1000; stamp = now(); playing = !!isPlaying; }      // a platform tells us where it is
     function fail(msg) { if (curT && driver) { failed = true; playing = false; starting = null; clearInterval(endTimer); onAuEnded(); } toast(msg, 10000); }
-    function armEnd() {                                                              // the 30-second clip is over: loop it, or stop the deck
+    function ended() {                                                               // the song reached its end: play it again (loop on) or stop the deck
+      if (!curT || !started) return;
+      if (loopOn) { pendingSeek = null; posMs = 0; stamp = now(); playing = true; try { Promise.resolve(driver.seek(0)).catch(() => {}); Promise.resolve(driver.resume()).catch(() => {}); } catch (e) {} }
+      else { playing = false; clearInterval(endTimer); onAuEnded(); }
+    }
+    function armEnd() {                                                              // the clip (or song) is over: loop it, or stop the deck
       clearInterval(endTimer);
-      endTimer = setInterval(() => { if (!playing || !curT) return; if (clipAu.currentTime >= dur() - 0.04) { if (loopOn) clipAu.currentTime = 0; else { clipAu.pause(); onAuEnded(); } } }, 120);
+      endTimer = setInterval(() => { if (!playing || !curT) return; const d = dur(); if (isFinite(d) && clipAu.currentTime >= d - (isFull() ? 0.3 : 0.04)) { if (isFull()) ended(); else if (loopOn) clipAu.currentTime = 0; else { clipAu.pause(); onAuEnded(); } } }, 120);
     }
     async function startPlayback(offset) {
       const t = curT, d = driver;
@@ -1323,7 +1329,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
       return j;
     }
     const spTrack = x => { const im = (x.album.images || []).slice().sort((a, b) => a.width - b.width);
-      return { title: x.name, artist: x.artists.map(a => a.name).join(', '), album: 'Spotify · ' + (x.album.name || 'Single'), src: x.uri, ext: 'sp', sp: x.uri, ms: x.duration_ms || 0, thumb: (im[0] || {}).url || '', art: (im.find(i => i.width >= 300) || im[im.length - 1] || {}).url || '' }; };
+      return { title: x.name, artist: x.artists.map(a => a.name).join(', '), album: 'Spotify · ' + (x.album.name || 'Single'), src: x.uri, ext: 'sp', full: true, sp: x.uri, ms: x.duration_ms || 0, thumb: (im[0] || {}).url || '', art: (im.find(i => i.width >= 300) || im[im.length - 1] || {}).url || '' }; };
     async function spSearch(q, signal) {                                             // two pages of 10: the most a new Spotify app is allowed per request
       const one = off => spApi('GET', '/search?' + form({ q, type: 'track', limit: '10', offset: String(off), market: 'from_token' }), null, signal);
       const got = await Promise.allSettled([one(0), one(10)]), items = [];
@@ -1332,7 +1338,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
       return items.filter(x => x && x.uri).map(spTrack);
     }
     const SPOT = (() => {
-      let player = null, deviceId = null, readyP = null;
+      let player = null, deviceId = null, readyP = null, lastPos = 0;
       function ensure() {
         if (readyP) return readyP;
         readyP = new Promise((res, rej) => {
@@ -1344,7 +1350,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
             player.addListener('authentication_error', () => { fail('Spotify sign-in has expired. Open Connect and connect Spotify again.'); rej(new Error('auth')); });
             player.addListener('account_error', () => { fail('Spotify Premium is needed to play songs in a web page.'); rej(new Error('premium')); });
             player.addListener('playback_error', e => toast('Spotify could not play this song: ' + (e.message || 'unknown error'), 7000));
-            player.addListener('player_state_changed', s => { if (!s || !curT || curT.ext !== 'sp') return; const c = s.track_window && s.track_window.current_track; if (c && c.uri === curT.sp) report(s.position / 1000, !s.paused); });
+            player.addListener('player_state_changed', s => { if (!s || !curT || curT.ext !== 'sp') return; const c = s.track_window && s.track_window.current_track; if (c && c.uri === curT.sp) { if (s.paused && s.position === 0 && lastPos > 3000 && isFull()) { lastPos = 0; ended(); return; } lastPos = s.position; report(s.position / 1000, !s.paused); } });
             player.connect();
           };
           if (window.Spotify && window.Spotify.Player) boot();
@@ -1365,8 +1371,16 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     })();
     // ═════ YouTube: paste a link; played with YouTube's own embedded player (no account needed; the page must be opened from a web address) ═════
     const YTD = (() => {
-      let player = null, readyP = null, poll = 0, box = null;
+      let player = null, readyP = null, poll = 0, box = null, durOk = false;
       function showBox(on) { if (box) box.style.display = on ? 'block' : 'none'; }
+      async function tryAlt() {                                                      // the owner blocks embedding: look for another upload of the same song that allows it
+        const t = curT; if (!t || t.ext !== 'yt' || !player) return;
+        t._tried = t._tried || new Set([t.yt]);
+        if (!t._alts) { toast('This video\u2019s owner does not allow it to play here. Looking for another upload of the song\u2026', 7000); t._alts = await ytAlternatives(t).catch(() => []); }
+        if (t !== curT) return; const next = t._alts.find(id => !t._tried.has(id));
+        if (!next) { fail('This video\u2019s owner does not allow it to play here, and no other upload was found.'); showNote('Another upload of the same song usually works (a lyric video or an \u201cArtist - Topic\u201d upload). Paste its link into the search box.', 'Find another upload', 'https://www.youtube.com/results?search_query=' + encodeURIComponent(((t.artist && t.artist !== 'YouTube') ? t.artist + ' ' : '') + t.title + ' audio')); return; }
+        t._tried.add(next); t.yt = next; t.ms = 0; durOk = false; try { player.loadVideoById({ videoId: next, startSeconds: Math.max(0, posSec()) }); } catch (e) { fail('Could not start the other upload.'); }
+      }
       function ensure() {
         if (readyP) return readyP;
         readyP = new Promise((res, rej) => {
@@ -1375,8 +1389,8 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
             box = document.createElement('div'); box.id = 'rp-ytbox'; box.innerHTML = '<div id="rp-ytp"></div>'; document.body.appendChild(box);
             player = new window.YT.Player('rp-ytp', { width: 200, height: 200, playerVars: { controls: 0, disablekb: 1, playsinline: 1, rel: 0, modestbranding: 1, origin: location.origin }, events: {
               onReady: () => res(player),
-              onStateChange: e => { const s = e.data; if (!curT || curT.ext !== 'yt') return; if (s === 1 || s === 3) report(player.getCurrentTime(), true); else if (s === 2 || s === 0) report(player.getCurrentTime(), false); },
-              onError: e => { const c = e && e.data; fail(c === 101 || c === 150 ? 'This video\u2019s owner does not allow it to be played here. Try another link.' : c === 153 ? 'YouTube refused to play here. Open this page from a web address (see Connect).' : c === 100 ? 'That video is not available.' : 'YouTube could not play this video (error ' + c + ').'); } } });
+              onStateChange: e => { const s = e.data; if (!curT || curT.ext !== 'yt') return; if (s === 1 || s === 3) { report(player.getCurrentTime(), true); if (s === 1) { durOk = true; if (!curT.ms) { const d = player.getDuration(); if (d > 1) curT.ms = Math.round(d * 1000); } } } else if (s === 2) report(player.getCurrentTime(), false); else if (s === 0) ended(); },
+              onError: e => { const c = e && e.data; if (c === 101 || c === 150 || c === 100) tryAlt(); else fail(c === 153 ? 'YouTube refused to play here. Open this page from a web address (see Connect).' : 'YouTube could not play this video (error ' + c + ').'); } } });
             clearInterval(poll); poll = setInterval(() => { if (player && curT && curT.ext === 'yt' && started && playing) { try { report(player.getCurrentTime(), true); } catch (e) {} } }, 250);
           };
           if (window.YT && window.YT.Player) boot(); else { window.onYouTubeIframeAPIReady = boot; const sc = document.createElement('script'); sc.src = 'https://www.youtube.com/iframe_api'; sc.onerror = () => rej(new Error('sdk')); document.head.appendChild(sc); }
@@ -1386,8 +1400,8 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
         return readyP;
       }
       return {
-        name: 'YouTube', ready: () => ensure(), prime() { ensure().catch(() => {}); }, show: showBox,
-        async start(t, sec) { player.loadVideoById({ videoId: t.yt, startSeconds: sec }); },
+        name: 'YouTube', ready: () => ensure(), prime() { ensure().catch(() => {}); }, show: showBox, duration: () => (durOk && player && player.getDuration ? player.getDuration() : 0),
+        async start(t, sec) { durOk = false; player.loadVideoById({ videoId: t.yt, startSeconds: sec }); },
         pause: () => player.pauseVideo(), resume: () => player.playVideo(), seek: sec => player.seekTo(sec, true), setVolume: v => player.setVolume(Math.round(v * 100)),
         explain: e => (e && e.message === 'file' ? 'YouTube only works when this page is opened from a web address, not as a file. Open Connect for the two-step fix.' : 'Could not start YouTube (' + ((e && e.message) || e) + '). Check your connection or an ad blocker.')
       };
@@ -1399,17 +1413,41 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
       title = title.replace(/\s*[(\[]?\s*(?:ft\.?|feat\.?|featuring)\s.*$/i, '').trim();
       return { title: title || t || 'YouTube video', artist };
     }
+    const isoSec = d => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(d || ''); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0; };
+    async function ytAlternatives(t) {                                               // other uploads of this song, best first: with a free YouTube key (reliable), else through public YouTube front-ends (works only when they are up)
+      const q = ((t.artist && t.artist !== 'YouTube') ? t.artist + ' ' : '') + t.title, want = t.ms ? t.ms / 1000 : 0, key = (lsGet('rp-yt-key') || '').trim(), out = [];
+      const words = String(t.title).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(w => w.length > 1), odd = /live|cover|remix|reaction|karaoke|slowed|sped up|8d|instrumental|nightcore/, mine = odd.test(String(t.title).toLowerCase());
+      const rank = (title, sec) => { const h = String(title || '').toLowerCase(); let sc = 0; words.forEach(w => { if (h.includes(w)) sc++; }); sc /= Math.max(1, words.length); if (/topic|audio|lyric/.test(h)) sc += 0.3; if (odd.test(h) && !mine) sc -= 0.6; if (want && sec) { const r = Math.abs(sec - want) / want; sc -= r > 0.25 ? 0.5 : r * 0.5; } return sc; };
+      if (key) {
+        try {
+          const sr = await (await fetch('https://www.googleapis.com/youtube/v3/search?' + form({ part: 'snippet', q: q + ' audio', type: 'video', videoEmbeddable: 'true', videoSyndicated: 'true', maxResults: '10', key }))).json();
+          const ids = (sr.items || []).map(i => i.id && i.id.videoId).filter(Boolean);
+          if (ids.length) { const vr = await (await fetch('https://www.googleapis.com/youtube/v3/videos?' + form({ part: 'status,contentDetails,snippet', id: ids.join(','), key }))).json(); (vr.items || []).forEach(v => { if (v.status && v.status.embeddable) out.push({ id: v.id, sc: rank(v.snippet && v.snippet.title, isoSec(v.contentDetails && v.contentDetails.duration)) }); }); }
+        } catch (e) {}
+      }
+      if (!out.length) {
+        const inst = ['https://pipedapi.kavin.rocks', 'https://pipedapi.adminforge.de', 'https://api.piped.private.coffee', 'https://pipedapi.leptons.xyz'];
+        const one = async base => { const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 6000); try { const r = await fetch(base + '/search?filter=videos&q=' + encodeURIComponent(q + ' audio'), { signal: ctl.signal }); if (!r.ok) throw new Error('x'); const j = await r.json(); if (!j.items || !j.items.length) throw new Error('none'); return j.items; } finally { clearTimeout(tm); } };
+        try { (await Promise.any(inst.map(one))).forEach(it => { const id = ytId('https://youtube.com' + (it.url || '')); if (id) out.push({ id, sc: rank(it.title, it.duration) }); }); } catch (e) {}
+      }
+      return out.filter(x => x.sc > -0.2).sort((a, b) => b.sc - a.sc).map(x => x.id).slice(0, 8);
+    }
+    function showNote(msg, label, url) {                                             // a small notice with one button, for problems that need your attention
+      ensureStyle(); let n = document.getElementById('rp-note'); if (n) n.remove(); n = document.createElement('div'); n.id = 'rp-note';
+      n.innerHTML = '<span></span><button data-a="go" class="pri"></button><button data-a="x" aria-label="Close">\u2715</button>'; n.querySelector('span').textContent = msg; n.querySelector('.pri').textContent = label;
+      n.addEventListener('click', e => { const b = e.target.closest ? e.target.closest('button') : null; if (!b) return; if (b.dataset.a === 'go') window.open(url, '_blank', 'noopener'); n.remove(); }); document.body.appendChild(n); setTimeout(() => { if (n.isConnected) n.remove(); }, 25000);
+    }
     async function ytFromLink(q, signal) {
       const id = ytId(q); if (!id) return null; let j = null;
       try { const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id), { signal }); if (r.ok) j = await r.json(); } catch (e) { if (e && e.name === 'AbortError') throw e; }
       if (!j) { try { const r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id), { signal }); if (r.ok) j = await r.json(); } catch (e) { if (e && e.name === 'AbortError') throw e; } }
       const p = ytTitle(j && j.title, j && j.author_name), th = (j && j.thumbnail_url) || ('https://i.ytimg.com/vi/' + id + '/hqdefault.jpg');
-      return { title: p.title, artist: p.artist || 'YouTube', album: 'YouTube', src: 'youtube:' + id, ext: 'yt', yt: id, ms: 0, thumb: th, art: th };
+      return { title: p.title, artist: p.artist || 'YouTube', album: 'YouTube', src: 'youtube:' + id, ext: 'yt', full: true, yt: id, ms: 0, thumb: th, art: th };
     }
     // ═════ your own music files (no account, works even when this page is opened as a plain file) ═════
     const FILED = (() => {
       const a = new Audio(); a.preload = 'auto'; let loaded = null; const rep = () => { if (curT && curT.ext === 'file') report(a.currentTime, !a.paused && !a.ended); };
-      ['timeupdate', 'playing', 'pause', 'ended'].forEach(n => a.addEventListener(n, rep));
+      ['timeupdate', 'playing', 'pause', 'ended'].forEach(n => a.addEventListener(n, rep)); a.addEventListener('ended', () => { if (curT && curT.ext === 'file') ended(); });
       return {
         name: 'the file', ready: async () => {},
         async start(t, sec) {
@@ -1417,7 +1455,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
           try { a.currentTime = sec; } catch (e) {} await a.play();
         },
         pause: () => a.pause(), resume: () => a.play(), seek: sec => { try { a.currentTime = sec; } catch (e) {} }, setVolume: v => { a.volume = Math.max(0, Math.min(1, v)); },
-        explain: e => 'Could not play this file (' + ((e && e.message) || e) + ').', el: a
+        duration: () => (isFinite(a.duration) ? a.duration : 0), explain: e => 'Could not play this file (' + ((e && e.message) || e) + ').', el: a
       };
     })();
     const files = [];
@@ -1439,7 +1477,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
       let n = 0;
       for (const f of Array.from(list || [])) {
         if (!(f && (/^audio\//.test(f.type || '') || AUDIO_RE.test(f.name || '')))) continue;
-        const url = URL.createObjectURL(f), np = nameParts(f.name), t = { title: np.title, artist: np.artist || 'My files', album: 'My files', src: url, ext: 'file', file: f.name, ms: 0, thumb: '', art: '' };
+        const url = URL.createObjectURL(f), np = nameParts(f.name), t = { title: np.title, artist: np.artist || 'My files', album: 'My files', src: url, ext: 'file', full: true, file: f.name, ms: 0, thumb: '', art: '' };
         files.push(t); n++;
         (async () => { try { if (f.slice) { const tags = id3(await f.slice(0, 131072).arrayBuffer()); if (tags.TIT2) t.title = tags.TIT2; if (tags.TPE1) t.artist = tags.TPE1; if (tags.TALB) t.album = 'My files · ' + tags.TALB; } } catch (e) {} })();
         (() => { const pr = new Audio(); pr.preload = 'metadata'; const done = () => { if (isFinite(pr.duration) && pr.duration > 1) t.ms = Math.round(pr.duration * 1000); changed(); }; pr.addEventListener('loadedmetadata', done, { once: true }); pr.src = url; })();
@@ -1463,12 +1501,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     const anyConnected = () => spConnected() || files.length > 0;
     function changed() { if (window.__rpConnUI) window.__rpConnUI(anyConnected()); render(); }
     // ═════ the Connect panel ═════
-    let panel = null;
-    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    function ensurePanel() {
-      if (panel) return panel;
-      const st = document.createElement('style');
-      st.textContent = `
+    const CSS = `
 #rp-conn { position:fixed; z-index:90; left:50%; top:50%; transform:translate(-50%,-50%); width:min(480px,92vw); max-height:86vh; overflow:auto; padding:18px 20px 16px; border:1px solid var(--line); border-radius:18px; background:var(--panel); backdrop-filter:blur(14px); color:var(--ink); font:13px/1.5 Inter,-apple-system,system-ui,sans-serif; box-shadow:0 20px 60px rgba(0,0,0,.45); }
 #rp-conn[hidden] { display:none; }
 #rp-conn .hd { display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; } #rp-conn .hd b { font-size:16px; }
@@ -1480,9 +1513,16 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
 #rp-conn code { display:block; margin:4px 0; padding:6px 8px; border-radius:8px; background:rgba(127,127,127,.15); word-break:break-all; font:12px ui-monospace,Menlo,Consolas,monospace; user-select:all; }
 #rp-conn .warn { border:1px solid var(--accent); border-radius:12px; padding:9px 12px; margin:9px 0; } #rp-conn .ok { color:#47c06f; font-size:12px; } #rp-conn .err { color:#ff6b57; font-size:12px; } #rp-conn a { color:var(--accent); }
 #rp-conn ol { margin:6px 0 4px 18px; padding:0; } #rp-conn li { margin:4px 0; }
-#rp-ytbox { position:fixed; z-index:95; left:12px; bottom:12px; width:200px; height:200px; display:none; border-radius:10px; overflow:hidden; box-shadow:0 8px 30px rgba(0,0,0,.5); opacity:.92; } #rp-ytbox iframe { width:200px; height:200px; }`;
-      document.head.appendChild(st);
-      panel = document.createElement('div'); panel.id = 'rp-conn'; panel.hidden = true; document.body.appendChild(panel);
+#rp-ytbox { position:fixed; z-index:95; left:12px; bottom:12px; width:200px; height:200px; display:none; border-radius:10px; overflow:hidden; box-shadow:0 8px 30px rgba(0,0,0,.5); opacity:.92; } #rp-ytbox iframe { width:200px; height:200px; }
+#rp-note { position:fixed; z-index:96; left:50%; bottom:70px; transform:translateX(-50%); max-width:min(560px,92vw); display:flex; align-items:center; gap:10px; padding:10px 14px; border:1px solid var(--line); border-radius:14px; background:var(--panel); backdrop-filter:blur(12px); color:var(--ink); font:13px/1.45 Inter,-apple-system,system-ui,sans-serif; box-shadow:0 12px 40px rgba(0,0,0,.45); }
+#rp-note button { font:inherit; color:var(--ink); background:transparent; border:1px solid var(--line); border-radius:9px; padding:6px 12px; cursor:pointer; white-space:nowrap; } #rp-note button.pri { background:var(--accent); color:#111; border-color:var(--accent); font-weight:600; }
+#rp-conn .keyrow { display:flex; gap:8px; align-items:center; } #rp-conn .keyrow input { flex:1; }`;
+    let styled = false; function ensureStyle() { if (styled) return; styled = true; const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st); }
+    let panel = null;
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    function ensurePanel() {
+      if (panel) return panel;
+      ensureStyle(); panel = document.createElement('div'); panel.id = 'rp-conn'; panel.hidden = true; document.body.appendChild(panel);
       panel.addEventListener('click', onPanelClick);
       panel.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') close(); });
       const fi = document.createElement('input'); fi.type = 'file'; fi.multiple = true; fi.accept = 'audio/*,.mp3,.m4a,.flac,.wav,.ogg,.opus,.aac'; fi.hidden = true; fi.id = 'rp-conn-files'; document.body.appendChild(fi);
@@ -1494,14 +1534,17 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     function render() {
       if (!panel || panel.hidden) return;
       const cmd = /win/i.test((navigator.platform || '') + (navigator.userAgent || '')) ? 'py -m http.server 8000 --bind 127.0.0.1' : 'python3 -m http.server 8000 --bind 127.0.0.1', addr = 'http://127.0.0.1:8000/' + (location.pathname.split('/').pop() || 'record-player.html');
-      const file = isFile(), spc = spConnected(), cid = sl('client') || '';
+      const file = isFile(), spc = spConnected(), cid = sl('client') || '', ytkey = lsGet('rp-yt-key') || '';
       panel.innerHTML = `
 <div class="hd"><b>Connect music</b><button data-a="x" aria-label="Close">\u2715</button></div>
-<p class="lead">Optional. Nothing changes until you connect something, and closing this changes nothing. Connected songs play as exact 30-second clips from a chorus, with the lyrics perfectly in sync.</p>
+<p class="lead">Optional. Nothing changes until you connect something, and closing this changes nothing. Songs from connected sources play in full, with the lyrics following them from the first line. The chorus button jumps to the next chorus.</p>
 ${file ? `<div class="warn"><b>Opened as a file.</b> Your music files work like this. Spotify and YouTube need this page opened from a web address. In this folder run:<code>${esc(cmd)}</code><button data-a="copy" data-v="${esc(cmd)}">Copy command</button> then open <code>${esc(addr)}</code><button data-a="copy" data-v="${esc(addr)}">Copy address</button></div>` : ''}
 <div class="plat"><div class="row"><div><b>My music files</b><div class="sub">Songs from your computer. No account.${files.length ? ' <span class="ok">' + files.length + ' added</span>' : ''}</div></div><button class="pri" data-a="files">Choose files</button></div></div>
-<div class="plat"><div class="row"><div><b>YouTube</b><div class="sub">No account. Paste a YouTube link into the search box and press Enter.${file ? ' <span class="err">Needs a web address (above).</span>' : ''}</div></div></div></div>
-<div class="plat"><div class="row"><div><b>Spotify</b><div class="sub">Needs Spotify Premium.${spc ? ' <span class="ok">Connected</span>' : ''}</div></div>${spc ? '<button data-a="spoff">Disconnect</button>' : '<button class="pri" data-a="spopen">' + (spOpen ? 'Hide steps' : 'Set up') + '</button>'}</div>
+<div class="plat"><div class="row"><div><b>YouTube</b><div class="sub">No account. Paste a YouTube link into the search box and press Enter.${file ? ' <span class="err">Needs a web address (above).</span>' : ''}</div></div></div>
+<div class="sub" style="margin-top:8px">Some videos cannot be played here because their owner blocks it. A free YouTube key lets the page find another upload of the song automatically (optional).${ytkey ? ' <span class="ok">Key saved</span>' : ''}</div>
+<div class="keyrow"><input type="text" data-f="ytkey" value="${esc(ytkey)}" placeholder="YouTube API key (optional)" spellcheck="false" autocomplete="off"><button data-a="ytsave">Save</button></div>
+<div class="sub"><a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Get a free key</a>: enable the YouTube Data API v3, then Credentials \u2192 Create API key.</div></div>
+<div class="plat"><div class="row"><div><b>Spotify</b><div class="sub">Needs Spotify Premium. Since February 2026 Spotify also requires Premium to create the developer app, so free accounts cannot connect.${spc ? ' <span class="ok">Connected</span>' : ''}</div></div>${spc ? '<button data-a="spoff">Disconnect</button>' : '<button class="pri" data-a="spopen">' + (spOpen ? 'Hide steps' : 'Set up') + '</button>'}</div>
 ${!spc && spOpen ? `<ol><li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify\u2019s developer dashboard</a>, create an app (free) and tick <i>Web API</i> and <i>Web Playback SDK</i>.</li><li>Add this Redirect URI to the app:<code>${esc(pageUrl())}</code><button data-a="copy" data-v="${esc(pageUrl())}">Copy</button></li><li>Paste the app\u2019s Client ID:<input type="text" data-f="cid" value="${esc(cid)}" placeholder="32 letters and numbers" spellcheck="false" autocomplete="off"></li></ol>${spErr ? '<div class="err">' + esc(spErr) + '</div>' : ''}<div class="row"><div class="sub">${file ? 'Open the page from a web address first (above).' : ''}</div><button class="pri" data-a="spgo" ${file ? 'disabled' : ''}>Connect Spotify</button></div>` : ''}</div>
 <p class="sub">Apple Music, Deezer, Amazon Music and Tidal can\u2019t be connected from a web page without paid developer accounts, so they are not offered.</p>`;
     }
@@ -1510,6 +1553,7 @@ ${!spc && spOpen ? `<ol><li>Open <a href="https://developer.spotify.com/dashboar
       if (a === 'x') close();
       else if (a === 'files') document.getElementById('rp-conn-files').click();
       else if (a === 'copy') { const v = b.dataset.v; try { navigator.clipboard.writeText(v); toast('Copied.', 1800); } catch (er) { toast('Select the text and copy it.', 3000); } }
+      else if (a === 'ytsave') { const el = panel.querySelector('[data-f=ytkey]'), v = ((el && el.value) || '').trim(); lsSet('rp-yt-key', v || null); toast(v ? 'YouTube key saved. Blocked videos will be swapped for another upload.' : 'YouTube key removed.', 4500); render(); }
       else if (a === 'spopen') { spOpen = !spOpen; spErr = ''; render(); }
       else if (a === 'spoff') spDisconnect();
       else if (a === 'spgo') { const el = panel.querySelector('[data-f=cid]'), v = ((el && el.value) || '').trim(); if (!/^[0-9a-f]{32}$/i.test(v)) { spErr = 'That does not look like a Client ID (32 letters and numbers). Copy it from your app\u2019s page.'; render(); return; } spErr = ''; spConnect(v); }
@@ -1852,7 +1896,7 @@ body.rp-focus #rp-now { display:block; }
     loop.innerHTML = '<svg viewBox=\"0 0 16 16\"><path d=\"M2.5 7.2V6.4A2.9 2.9 0 0 1 5.4 3.5h7.1L10.700 1.700M13.500 8.800v.8a2.900 2.900 0 0 1-2.900 2.900H3.500l1.800 1.800\"/></svg>Loop';
     loop.classList.toggle('on', !!(window.__rpLoopGet && window.__rpLoopGet()));
     loop.addEventListener('click', () => { if (window.__rpLoopToggle) window.__rpLoopToggle(); loop.blur(); }); window.__rpLoopUI = on => loop.classList.toggle('on', !!on);
-    const cn = document.createElement('button'); cn.id = 'rp-connect'; cn.type = 'button'; cn.title = 'Connect music: Spotify, YouTube links, or your own music files (optional)';
+    const cn = document.createElement('button'); cn.id = 'rp-connect'; cn.type = 'button'; cn.title = 'Connect music (optional): play whole songs from your own files, a YouTube link, or Spotify';
     cn.innerHTML = '<svg viewBox=\"0 0 16 16\"><path d=\"M6.200 9.800 9.800 6.200M5.500 7.600 4 9.100a2.600 2.600 0 0 0 3.700 3.700l1.500-1.500M10.500 8.400 12 6.900a2.600 2.600 0 0 0-3.700-3.700L6.800 4.700\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.400\" stroke-linecap=\"round\"/></svg>Connect';
     cn.classList.toggle('on', CONN.anyConnected()); cn.addEventListener('click', () => { CONN.open(); cn.blur(); }); window.__rpConnUI = on => cn.classList.toggle('on', !!on);
     dock.append(play, lyr, loop, cn, help, eye);
@@ -1888,7 +1932,7 @@ body.rp-focus #rp-now { display:block; }
         <span>Lyrics view: rotating disc in the middle, lyrics all around it (<kbd>L</kbd> switches the layout)</span><em><kbd>V</kbd></em>
         <span>Lyrics a little off? Click the line you are hearing (or use the arrow keys); it is remembered for that song</span><em><kbd>↑</kbd> <kbd>↓</kbd></em>
         <span>Loop: play the song again as soon as it ends (also the Loop button in both views)</span><em><kbd>R</kbd></em>
-        <span>Connect (optional): play songs from Spotify (Premium), from a pasted YouTube link, or from your own music files, as exact 30-second clips from a chorus with the lyrics perfectly in sync. Closing the Connect window changes nothing</span><em></em>
+        <span>Connect (optional): play whole songs from your own music files, from a pasted YouTube link, or from Spotify (Premium). The lyrics follow the song from the first line and the chorus button jumps to the next chorus. Closing the Connect window changes nothing</span><em></em>
         <span>Lyrics start where the preview starts in the song: Apple previews begin 30 seconds in, Deezer previews about the middle. If a song is cut elsewhere, fix it once with the chorus button or − / +: it is remembered for that song, and after a few songs the page starts new ones the way you usually fix them</span><em></em>
         <span>Power saver: sharper edges and resolution are traded for less heat and battery use. It draws at 30 frames a second instead of 60, at lower resolution, with softer edge smoothing (phones and low-power computers start in it)</span><em><kbd>P</kbd></em>
         <span>Hide every control, leaving just the player and the music</span><em><kbd>H</kbd></em>
@@ -2391,7 +2435,7 @@ body.rp-focus #rp-now { display:block; }
       const sc = t._score; if (sc) { const base = sc(off); let bo = off, bv = base; for (let o = Math.max(0, off - 1.2); o <= off + 1.2; o += 0.05) { const v = sc(o); if (v > bv) { bv = v; bo = o; } } if (bv >= 0.6 && bv > base + 0.3) off = bo - 0.07; }
       return { off: Math.max(0, off), sure: !!a, via: a ? 'audd' : g.why };
     }
-    const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (t.ext) { if (!t._spPrep) { t._spPrep = true; t.lyricsP.then(res => { if (t.clipStart == null) t.clipStart = spStart(t, res && res.synced); }).catch(() => { if (t.clipStart == null) t.clipStart = 30; }); } return; } if (!t.syncP) t.syncP = t.lyricsP.then(res => { if (!res || !res.synced || !res.synced.length) return null; const c = readPos(t, res.dur); if (c) return c; return locate(t, res.synced, res.dur).then(r => { savePos(t, res.dur, r); return r; }); }); };
+    const prep = t => { if (!t.lyricsP) t.lyricsP = fetchLyrics(t); if (t.ext) return; if (!t.syncP) t.syncP = t.lyricsP.then(res => { if (!res || !res.synced || !res.synced.length) return null; const c = readPos(t, res.dur); if (c) return c; return locate(t, res.synced, res.dur).then(r => { savePos(t, res.dur, r); return r; }); }); };
     window.__rpPrep = prep;
 
     let palRGB = [[143, 134, 255]];
@@ -2434,7 +2478,7 @@ body.rp-focus #rp-now { display:block; }
       if (lyr.unsure) {                                                              // the clip's place in the song is not known yet: show every line, ready to be picked, and do not follow the music
         if (lyr.lines !== lyr.all || force) { lyr.lines = lyr.all; lyr.winSig = 'all'; build(lyr); const gi = Math.max(0, lyr.all.findIndex(l => l.t1 > (lyr.off || 0))); lyr.browse = gi; curPos = gi; } return;
       }
-      const span = isFinite(au.duration) && au.duration > 1 ? au.duration : 30, o = lyr.off;
+      const span = lyr.full ? 1e6 : (isFinite(au.duration) && au.duration > 1 ? au.duration : 30), o = lyr.off;          // a whole song shows every line
       const keep = lyr.all.filter(l => l.t1 > o - 0.3 && l.t0 < o + span + 0.3), sig = keep.length + '|' + (keep.length ? keep[0].t0 : '');
       if (!force && sig === lyr.winSig) return; lyr.winSig = sig; lyr.lines = keep.length ? keep : lyr.all.slice(0, 1); build(lyr);
       const Tc = pos() + lyr.off + LEAD; let ci = 0; lyr.lines.forEach((l, i) => { if (Tc >= l.t0) ci = i; }); curPos = ci;
@@ -2442,7 +2486,12 @@ body.rp-focus #rp-now { display:block; }
     function playFromStart() {                                                       // the music restarts together with the lyrics, and starts if the deck was stopped
       seekClip(0); if (!st.on && !busy()) { st.on = true; beginCue(); render(); setPP(true); }
     }
-    function nextChorus() { if (!lyr.cands || lyr.cands.length < 2) return; lyr.ci = (lyr.ci + 1) % lyr.cands.length; lyr.off = lyr.cands[lyr.ci]; lyr.adj = 0; lyr.user = true; lyr.unsure = false; saveSync(); showAdj(); rewindow(true); setSyncLbl(`chorus ${lyr.ci + 1} of ${lyr.cands.length} · playing from its start`); playFromStart(); }
+    function nextChorus() {
+      if (lyr.full) {                                                                // a whole song: jump the music to the next chorus after where it is now
+        if (!lyr.cands || !lyr.cands.length) return; const here = Math.max(0, pos() + lyr.off); let k = lyr.cands.findIndex(c => c + 1 > here + 1.5); if (k < 0) k = 0; lyr.ci = k;
+        seekClip(Math.max(0, lyr.cands[k] + 1 - lyr.off)); if (!st.on && !busy()) { st.on = true; beginCue(); render(); setPP(true); } setSyncLbl(`chorus ${k + 1} of ${lyr.cands.length} · playing from it`); return;
+      }
+      if (!lyr.cands || lyr.cands.length < 2) return; lyr.ci = (lyr.ci + 1) % lyr.cands.length; lyr.off = lyr.cands[lyr.ci]; lyr.adj = 0; lyr.user = true; lyr.unsure = false; saveSync(); showAdj(); rewindow(true); setSyncLbl(`chorus ${lyr.ci + 1} of ${lyr.cands.length} · playing from its start`); playFromStart(); }
     function adjust(dv) { if (!(lyr.note || lyr.approx)) return; lyr.off += dv; lyr.adj = (lyr.adj || 0) + dv; lyr.user = true; lyr.unsure = false; saveSync(); showAdj(); rewindow(); setSyncLbl('your timing'); }
     function alignTo(i) {                                                            // "this is the line I am hearing right now"
       const o = els[i]; if (!o || !(lyr.note || lyr.approx)) return; if (track && track.ext) { seekClip(Math.max(0, o.line.t0 - lyr.off)); return; }          // a connected platform: click a line and the music jumps to it
@@ -2450,16 +2499,17 @@ body.rp-focus #rp-now { display:block; }
       lyr.adj = (lyr.adj || 0) + (newOff - lyr.off); lyr.off = newOff; lyr.user = true; lyr.unsure = false; saveSync(); showAdj(); rewindow(); setSyncLbl('your timing'); }
     const setSyncLbl = txt => { const sp = sync.querySelector('span'); if (sp) sp.textContent = txt || 'lyrics timing'; };
     function setTrack() {
-      if (lyr && lyr.note && lyr.t && lyr.t !== track && (lyr.user || (lyr.watched || 0) >= 20)) learnNote(lyr.t, lyr.off, lyr.cands, lyr.ruleOff);          // what the last song taught us: you corrected it, or watched it through
+      if (lyr && lyr.note && lyr.t && !lyr.t.ext && lyr.t !== track && (lyr.user || (lyr.watched || 0) >= 20)) learnNote(lyr.t, lyr.off, lyr.cands, lyr.ruleOff);          // what the last song taught us: you corrected it, or watched it through
       const t = track, img = cur.img; pal = palette(img); palRGB = pal.map(rgbOf); const seed = t ? t.title + t.artist : 'needle drop';
       tex = t ? discCanvas(t, img) : marble(pal, seed);
       mT.textContent = t ? t.title : 'Needle Drop'; mA.textContent = t ? t.artist : 'Iso-Glow Sessions'; nudge = 0; syncV.textContent = '';
       if (!t) { lyr = defaultLyrics(); build(lyr); return; }
       lyr = { lines: [{ label: '', words: [{ text: 'finding', t0: 0, grp: 0 }, { text: 'lyrics…', t0: 1, grp: 0 }], t0: 0, t1: 60 }], off: 0, note: false }; build(lyr);
       const mine = t; prep(mine); setSyncLbl('finding the timing…');
-      mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; lyr.unsure = false; lyr.finding = false; lyr.syncState = 'pending'; lyr.t = mine; lyr.watched = 0; lyr.ruleOff = startRule(mine.ms ? mine.ms / 1000 : res.dur, mine.src); if (mine.ext) { lyr.forTrack = mine; if (lyr.note) {                         // a connected platform: the music starts where the lyrics start, so they are exactly in sync
-          lyr.off = mine.clipStart != null ? mine.clipStart : spStart(mine, res.synced); if (lyr.cands && lyr.cands.length) { let bk = 0; lyr.cands.forEach((c, k) => { if (Math.abs(c - lyr.off) < Math.abs(lyr.cands[bk] - lyr.off)) bk = k; }); lyr.ci = bk; }
-          rewindow(true); showAdj(); setSyncLbl(extName(mine) + ' · exact · playing ' + mmss(lyr.off) + ' to ' + mmss(lyr.off + 30) + ' of the song'); return; } }
+      mine.lyricsP.then(res => { if (track !== mine) return; lyr = lyricsFrom(res, mine); lyr.all = lyr.lines; lyr.unsure = false; lyr.finding = false; lyr.syncState = 'pending'; lyr.t = mine; lyr.watched = 0; lyr.ruleOff = startRule(mine.ms ? mine.ms / 1000 : res.dur, mine.src); if (mine.ext) {                                                                  // a connected platform plays the whole song: the lyrics follow it from the first line
+          lyr.forTrack = mine; lyr.full = true; lyr.finding = false; lyr.unsure = false;
+          if (lyr.note || lyr.approx) { const sv = loadSync(mine); lyr.off = sv != null ? sv : 0; if (sv != null) lyr.user = true; if (lyr.note) lyr.cands = chorusBlocks(res.synced || []).map(b => Math.max(0, b.t - 1)); lyr.ci = 0;
+            rewindow(true); showAdj(); setSyncLbl(extName(mine) + ' · full song · the lyrics follow it' + (sv != null ? ' · your timing' : '')); return; } }
         const saved = loadSync(mine);
         if (saved != null && (lyr.note || lyr.approx)) { lyr.off = saved; lyr.user = true; rewindow(true); showAdj(); setSyncLbl('your timing'); return; }
         if (lyr.note) { { const g = guessStart(mine, res.synced, res.dur); lyr.off = g.off; lyr.why = g.why; } if (lyr.cands && lyr.cands.length) { let bk = 0; lyr.cands.forEach((c, k) => { if (Math.abs(c - lyr.off) < Math.abs(lyr.cands[bk] - lyr.off)) bk = k; }); lyr.ci = bk; } }          // lyrics start where the preview starts: at once, nothing to wait for

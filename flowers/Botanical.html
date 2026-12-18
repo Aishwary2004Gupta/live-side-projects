@@ -1216,6 +1216,8 @@ const badgeEl = document.getElementById('badge');
 const bloom = {
   phase: 'opening',
   progress: 0.0,
+  phaseProgress: 0.0,
+  phaseStart: 0.0,
   pendingKey: null,
   dir: 1.0
 };
@@ -1257,6 +1259,8 @@ function transitionToFlower(key, dir = 1.0) {
   // If already mid-close, keep closing; otherwise fold current flower inward first
   if (bloom.phase !== 'closing') {
     bloom.phase = 'closing';
+    bloom.phaseProgress = 0.0;
+    bloom.phaseStart = bloom.progress;
   }
 }
 
@@ -1371,17 +1375,23 @@ function frameLoop(now) {
 
   // Advance bloom transition state machine
   if (bloom.phase === 'closing') {
-    bloom.progress = Math.max(0.0, bloom.progress - dt / 0.42);
-    if (bloom.progress <= 0.0) {
+    bloom.phaseProgress = Math.min(1.0, bloom.phaseProgress + dt / 0.68);
+    bloom.progress = bloom.phaseStart * (1.0 - smooth(0.0, 1.0, bloom.phaseProgress));
+    if (bloom.phaseProgress >= 1.0) {
+      bloom.progress = 0.0;
       if (bloom.pendingKey) {
         applyFlowerGeometry(bloom.pendingKey);
         bloom.pendingKey = null;
       }
       bloom.phase = 'opening';
+      bloom.phaseProgress = 0.0;
+      bloom.phaseStart = 0.0;
     }
   } else if (bloom.phase === 'opening') {
-    bloom.progress = Math.min(1.0, bloom.progress + dt / 1.15);
-    if (bloom.progress >= 1.0) {
+    bloom.phaseProgress = Math.min(1.0, bloom.phaseProgress + dt / 1.25);
+    bloom.progress = bloom.phaseStart + (1.0 - bloom.phaseStart) * smooth(0.0, 1.0, bloom.phaseProgress);
+    if (bloom.phaseProgress >= 1.0) {
+      bloom.progress = 1.0;
       bloom.phase = 'idle';
     }
   }

@@ -1238,7 +1238,14 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     const total = () => { if (curT && curT.ms) return curT.ms / 1000; const d = driver && driver.duration ? driver.duration() : 0; return d > 1 ? d : Infinity; };
     const dur = () => (isFull() ? (isFinite(total()) ? total() : NaN) : Math.max(5, Math.min(30, total() - (started ? clipStart : startSec()))));
     function report(sec, isPlaying) { if (!curT || !started) return; posMs = sec * 1000; stamp = now(); playing = !!isPlaying; }      // a platform tells us where it is
-    function fail(msg) { if (curT && driver) { failed = true; playing = false; starting = null; clearInterval(endTimer); onAuEnded(); } toast(msg, 10000); }
+    function fail(msg) {
+      const t = curT;
+      if (t && driver && t.preview) {                                                // the full song cannot be played here: the 30-second preview plays instead
+        failed = true; playing = false; starting = null; clearInterval(endTimer); toast('The full song could not be played here, so the 30-second preview plays instead.', 8000);
+        const p = t.preview, go = () => { if (curT !== t) return; if (sw.on) setTimeout(go, 300); else loadTrack(p); }; setTimeout(go, 60); return;
+      }
+      if (t && driver) { failed = true; playing = false; starting = null; clearInterval(endTimer); onAuEnded(); } toast(msg, 10000);
+    }
     function ended() {                                                               // the song reached its end: play it again (loop on) or stop the deck
       if (!curT || !started) return;
       if (loopOn) { pendingSeek = null; posMs = 0; stamp = now(); playing = true; try { Promise.resolve(driver.seek(0)).catch(() => {}); Promise.resolve(driver.resume()).catch(() => {}); } catch (e) {} }
@@ -1378,7 +1385,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
         t._tried = t._tried || new Set([t.yt]);
         if (!t._alts) { toast('This video\u2019s owner does not allow it to play here. Looking for another upload of the song\u2026', 7000); t._alts = await ytAlternatives(t).catch(() => []); }
         if (t !== curT) return; const next = t._alts.find(id => !t._tried.has(id));
-        if (!next) { fail('This video\u2019s owner does not allow it to play here, and no other upload was found.'); showNote('Another upload of the same song usually works (a lyric video or an \u201cArtist - Topic\u201d upload). Paste its link into the search box.', 'Find another upload', 'https://www.youtube.com/results?search_query=' + encodeURIComponent(((t.artist && t.artist !== 'YouTube') ? t.artist + ' ' : '') + t.title + ' audio')); return; }
+        if (!next) { fail('This video\u2019s owner does not allow it to play here, and no other upload was found.'); if (!t.preview) showNote('Another upload of the same song usually works (a lyric video or an \u201cArtist - Topic\u201d upload). Paste its link into the search box.', 'Find another upload', 'https://www.youtube.com/results?search_query=' + encodeURIComponent(((t.artist && t.artist !== 'YouTube') ? t.artist + ' ' : '') + t.title + ' audio')); return; }
         t._tried.add(next); t.yt = next; t.ms = 0; durOk = false; try { player.loadVideoById({ videoId: next, startSeconds: Math.max(0, posSec()) }); } catch (e) { fail('Could not start the other upload.'); }
       }
       function ensure() {
@@ -1390,7 +1397,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
             player = new window.YT.Player('rp-ytp', { width: 200, height: 200, playerVars: { controls: 0, disablekb: 1, playsinline: 1, rel: 0, modestbranding: 1, origin: location.origin }, events: {
               onReady: () => res(player),
               onStateChange: e => { const s = e.data; if (!curT || curT.ext !== 'yt') return; if (s === 1 || s === 3) { report(player.getCurrentTime(), true); if (s === 1) { durOk = true; if (!curT.ms) { const d = player.getDuration(); if (d > 1) curT.ms = Math.round(d * 1000); } } } else if (s === 2) report(player.getCurrentTime(), false); else if (s === 0) ended(); },
-              onError: e => { const c = e && e.data; if (c === 101 || c === 150 || c === 100) tryAlt(); else fail(c === 153 ? 'YouTube refused to play here. Open this page from a web address (see Connect).' : 'YouTube could not play this video (error ' + c + ').'); } } });
+              onError: e => { const c = e && e.data; if (c === 101 || c === 150 || c === 100 || c === 2 || c === 5) tryAlt(); else fail(c === 153 ? 'YouTube refused to play here. Open this page from a web address (see Connect).' : 'YouTube could not play this video (error ' + c + ').'); } } });
             clearInterval(poll); poll = setInterval(() => { if (player && curT && curT.ext === 'yt' && started && playing) { try { report(player.getCurrentTime(), true); } catch (e) {} } }, 250);
           };
           if (window.YT && window.YT.Player) boot(); else { window.onYouTubeIframeAPIReady = boot; const sc = document.createElement('script'); sc.src = 'https://www.youtube.com/iframe_api'; sc.onerror = () => rej(new Error('sdk')); document.head.appendChild(sc); }
@@ -1442,13 +1449,13 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
       const q = ((t.artist && t.artist !== 'YouTube') ? t.artist + ' ' : '') + t.title, want = t.ms ? t.ms / 1000 : 0, key = (lsGet('rp-yt-key') || '').trim(), out = [];
       const words = String(t.title).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(w => w.length > 1), odd = /live|cover|remix|reaction|karaoke|slowed|sped up|8d|instrumental|nightcore/, mine = odd.test(String(t.title).toLowerCase());
       const rank = (title, sec) => { const h = String(title || '').toLowerCase(); let sc = 0; words.forEach(w => { if (h.includes(w)) sc++; }); sc /= Math.max(1, words.length); if (/topic|audio|lyric/.test(h)) sc += 0.3; if (odd.test(h) && !mine) sc -= 0.6; if (want && sec) { const r = Math.abs(sec - want) / want; sc -= r > 0.25 ? 0.5 : r * 0.5; } return sc; };
-      if (key) { try { (await ytOfficialSearch(q + ' audio', key)).forEach(v => out.push({ id: v.id, sc: rank(v.title, v.sec) })); } catch (e) {} }
+      if (key) { for (const qq of [q + ' audio', q + ' official', t.title + ' lyrics']) { try { (await ytOfficialSearch(qq, key)).forEach(v => { if (!out.some(o => o.id === v.id)) out.push({ id: v.id, sc: rank(v.title, v.sec) }); }); } catch (e) {} if (out.length >= 5) break; } }
       if (!out.length) {
         const inst = ['https://pipedapi.kavin.rocks', 'https://pipedapi.adminforge.de', 'https://api.piped.private.coffee', 'https://pipedapi.leptons.xyz'];
         const one = async base => { const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 6000); try { const r = await fetch(base + '/search?filter=videos&q=' + encodeURIComponent(q + ' audio'), { signal: ctl.signal }); if (!r.ok) throw new Error('x'); const j = await r.json(); if (!j.items || !j.items.length) throw new Error('none'); return j.items; } finally { clearTimeout(tm); } };
         try { (await Promise.any(inst.map(one))).forEach(it => { const id = ytId('https://youtube.com' + (it.url || '')); if (id) out.push({ id, sc: rank(it.title, it.duration) }); }); } catch (e) {}
       }
-      return out.filter(x => x.sc > -0.2).sort((a, b) => b.sc - a.sc).map(x => x.id).slice(0, 8);
+      return out.filter(x => x.sc > -1.6).sort((a, b) => b.sc - a.sc).map(x => x.id).slice(0, 10);
     }
     function showNote(msg, label, url) {                                             // a small notice with one button, for problems that need your attention
       ensureStyle(); let n = document.getElementById('rp-note'); if (n) n.remove(); n = document.createElement('div'); n.id = 'rp-note';
@@ -1460,7 +1467,16 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
       try { const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id), { signal }); if (r.ok) j = await r.json(); } catch (e) { if (e && e.name === 'AbortError') throw e; }
       if (!j) { try { const r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id), { signal }); if (r.ok) j = await r.json(); } catch (e) { if (e && e.name === 'AbortError') throw e; } }
       const p = ytTitle(j && j.title, j && j.author_name), th = (j && j.thumbnail_url) || ('https://i.ytimg.com/vi/' + id + '/hqdefault.jpg');
-      return { title: p.title, artist: p.artist || 'YouTube', album: 'YouTube', src: 'youtube:' + id, ext: 'yt', full: true, yt: id, ms: 0, thumb: th, art: th };
+      const tr = { title: p.title, artist: p.artist || 'YouTube', album: 'YouTube', src: 'youtube:' + id, ext: 'yt', full: true, yt: id, ms: 0, thumb: th, art: th };
+      const key = (lsGet('rp-yt-key') || '').trim();
+      if (key) {
+        try {
+          const vr = await (await fetch('https://www.googleapis.com/youtube/v3/videos?' + form({ part: 'status,contentDetails', id, key }), { signal })).json(), v = (vr.items || []).find(x => x.id === id);
+          if (v) { if (v.contentDetails) tr.ms = isoSec(v.contentDetails.duration) * 1000;
+            if (v.status && v.status.embeddable === false) { const alts = await ytAlternatives(tr); if (alts.length) { tr._alts = alts; tr._tried = new Set([id, alts[0]]); tr.yt = alts[0]; tr.src = 'youtube:' + alts[0]; tr.ms = 0; tr.album = 'YouTube \u00b7 another upload (the original blocks playing here)'; } } }
+        } catch (e) { if (e && e.name === 'AbortError') throw e; }
+      }
+      return tr;
     }
     // ═════ your own music files (no account, works even when this page is opened as a plain file) ═════
     const FILED = (() => {
@@ -1503,6 +1519,29 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
       changed(); return n;
     }
     function fileSearch(q) { const w = String(q || '').toLowerCase().split(/\s+/).filter(Boolean); if (!w.length) return []; return files.filter(t => { const h = (t.title + ' ' + t.artist + ' ' + t.file).toLowerCase(); return w.every(x => h.includes(x)); }); }
+    // ═════ finding the full song for a song that was picked from the previews ═════
+    const tokensOf = x => String(x || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+    const coverage = (want, have) => { const a = new Set(tokensOf(want)), b = new Set(tokensOf(have)); if (!a.size) return 0; let n = 0; a.forEach(w => { if (b.has(w)) n++; }); return n / a.size; };
+    const canUpgrade = () => files.length > 0 || spConnected() || !!(lsGet('rp-yt-key') || '').trim();
+    const fullCache = new Map();
+    const upgraded = (t, hit) => ({ title: t.title, artist: t.artist, album: t.album, thumb: t.thumb, art: t.art, ms: hit.ms || t.ms || 0, ...hit, full: true, preview: t });          // the song's own title, artist and artwork, with the full audio
+    async function findFull(t, signal) {                                             // → the same song with full audio (your file, Spotify, or YouTube), or null: then the preview plays
+      if (!t || t.ext || !canUpgrade()) return null;
+      const ck = (t.title + '|' + t.artist).toLowerCase(); if (fullCache.has(ck)) { const h0 = fullCache.get(ck); return h0 ? upgraded(t, h0) : null; }
+      const want = t.ms ? t.ms / 1000 : 0; let hit = null;
+      for (const f of files) if (coverage(t.title, f.title) >= 0.8 && (coverage(t.artist, f.artist + ' ' + f.file) >= 0.34 || f.artist === 'My files' || !t.artist)) { hit = { ext: 'file', src: f.src, file: f.file, ms: f.ms }; break; }
+      if (!hit && spConnected()) { try { const b = (await spSearch((t.artist ? t.artist + ' ' : '') + t.title, signal)).find(x => coverage(t.title, x.title) >= 0.8 && (!want || !x.ms || Math.abs(x.ms / 1000 - want) <= 6)); if (b) hit = { ext: 'sp', sp: b.sp, src: b.sp, ms: b.ms }; } catch (e) { if (e && e.name === 'AbortError') throw e; } }
+      const key = (lsGet('rp-yt-key') || '').trim();
+      if (!hit && key) {
+        try {
+          const odd = /live|cover|remix|reaction|karaoke|slowed|sped up|8d|nightcore|jukebox|mashup|teaser|trailer|instrumental/i, mineOdd = odd.test(t.title), list = await ytOfficialSearch((t.artist ? t.artist + ' ' : '') + t.title + ' audio', key, signal);
+          const cands = list.filter(v => v.sec >= 45 && v.sec <= 720 && coverage(t.title, v.title) >= 0.6 && (mineOdd || !odd.test(v.title))).map(v => { let sc = coverage(t.title, v.title) + (t.artist ? 0.4 * coverage(t.artist, v.title + ' ' + v.channel) : 0) + (/topic|audio|lyric/i.test(v.title + ' ' + v.channel) ? 0.2 : 0); const r = want ? Math.abs(v.sec - want) / want : 0; if (want) sc -= r > 0.25 ? 0.6 + r : r; return { v, sc, close: !want || r <= 0.25 }; });
+          const best = cands.filter(c => c.close).sort((a, b) => b.sc - a.sc)[0];                  // a version of a very different length would not match the lyrics' timing: then the preview plays
+          if (best && coverage(t.title, best.v.title) >= 0.8) hit = { ext: 'yt', yt: best.v.id, src: 'youtube:' + best.v.id, ms: best.v.sec * 1000 };
+        } catch (e) { if (e && e.name === 'AbortError') throw e; ytNote(e && e.reason); }
+      }
+      fullCache.set(ck, hit); return hit ? upgraded(t, hit) : null;
+    }
     // ═════ what the search box asks ═════
     async function search(q, signal) {                                               // full songs from your files, YouTube (with a key) and Spotify, shown first in the results
       const out = fileSearch(q), got = await Promise.allSettled([ytSearch(q, signal), spConnected() ? spSearch(q, signal) : Promise.resolve([])]);
@@ -1531,7 +1570,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
 #rp-conn code { display:block; margin:4px 0; padding:6px 8px; border-radius:8px; background:rgba(127,127,127,.15); word-break:break-all; font:12px ui-monospace,Menlo,Consolas,monospace; user-select:all; }
 #rp-conn .warn { border:1px solid var(--accent); border-radius:12px; padding:9px 12px; margin:9px 0; } #rp-conn .ok { color:#47c06f; font-size:12px; } #rp-conn .err { color:#ff6b57; font-size:12px; } #rp-conn a { color:var(--accent); }
 #rp-conn ol { margin:6px 0 4px 18px; padding:0; } #rp-conn li { margin:4px 0; }
-#rp-ytbox { position:fixed; z-index:95; left:12px; bottom:12px; width:200px; height:200px; display:none; border-radius:10px; overflow:hidden; box-shadow:0 8px 30px rgba(0,0,0,.5); opacity:.92; } #rp-ytbox iframe { width:200px; height:200px; }
+#rp-ytbox { position:fixed; z-index:-1; left:-10000px; top:0; width:200px; height:200px; display:none; pointer-events:none; } #rp-ytbox iframe { width:200px; height:200px; }
 #rp-note { position:fixed; z-index:96; left:50%; bottom:70px; transform:translateX(-50%); max-width:min(560px,92vw); display:flex; align-items:center; gap:10px; padding:10px 14px; border:1px solid var(--line); border-radius:14px; background:var(--panel); backdrop-filter:blur(12px); color:var(--ink); font:13px/1.45 Inter,-apple-system,system-ui,sans-serif; box-shadow:0 12px 40px rgba(0,0,0,.45); }
 #rp-note button { font:inherit; color:var(--ink); background:transparent; border:1px solid var(--line); border-radius:9px; padding:6px 12px; cursor:pointer; white-space:nowrap; } #rp-note button.pri { background:var(--accent); color:#111; border-color:var(--accent); font-weight:600; }
 #rp-conn .keyrow { display:flex; gap:8px; align-items:center; } #rp-conn .keyrow input { flex:1; }`;
@@ -1555,7 +1594,7 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
       const file = isFile(), spc = spConnected(), cid = sl('client') || '', ytkey = lsGet('rp-yt-key') || '';
       panel.innerHTML = `
 <div class="hd"><b>Connect music</b><button data-a="x" aria-label="Close">\u2715</button></div>
-<p class="lead">Optional. Nothing changes until you connect something, and closing this changes nothing. Songs from connected sources play in full, with the lyrics following them from the first line. The chorus button jumps to the next chorus.</p>
+<p class="lead">Optional. Nothing changes until you connect something, and closing this changes nothing. Songs from connected sources play in full, with the lyrics following them from the first line. When you pick a song from the search results, the page looks for the full song first (your files, Spotify, YouTube) and plays the 30-second preview only if there is none.</p>
 ${file ? `<div class="warn"><b>Opened as a file.</b> Your music files work like this. Spotify and YouTube need this page opened from a web address. In this folder run:<code>${esc(cmd)}</code><button data-a="copy" data-v="${esc(cmd)}">Copy command</button> then open <code>${esc(addr)}</code><button data-a="copy" data-v="${esc(addr)}">Copy address</button></div>` : ''}
 <div class="plat"><div class="row"><div><b>My music files</b><div class="sub">Songs from your computer. No account.${files.length ? ' <span class="ok">' + files.length + ' added</span>' : ''}</div></div><button class="pri" data-a="files">Choose files</button></div></div>
 <div class="plat"><div class="row"><div><b>YouTube</b><div class="sub">No account. Paste a YouTube link into the search box and press Enter. With a key saved below, full YouTube songs also show up in normal search.${file ? ' <span class="err">Needs a web address (above).</span>' : ''}</div></div></div>
@@ -1579,7 +1618,7 @@ ${!spc && spOpen ? `<ol><li>Open <a href="https://developer.spotify.com/dashboar
     function open() { ensurePanel(); panel.hidden = false; render(); }
     function close() { if (panel) panel.hidden = true; }
     spRedirect();
-    return { drivers: { SPOT, YTD, FILED }, open, close, search, fromLink, addFiles, clip: clipAu, load, stop, prime, anyConnected, files, ytTitle, ytId, spotify: { connected: spConnected, connect: spConnect, disconnect: spDisconnect, redirect: spRedirect, search: spSearch } };
+    return { drivers: { SPOT, YTD, FILED }, findFull, canUpgrade, open, close, search, fromLink, addFiles, clip: clipAu, load, stop, prime, anyConnected, files, ytTitle, ytId, spotify: { connected: spConnected, connect: spConnect, disconnect: spDisconnect, redirect: spRedirect, search: spSearch } };
   })();
   const clipAu = CONN.clip;
 
@@ -1677,6 +1716,12 @@ ${!spc && spOpen ? `<ol><li>Open <a href="https://developer.spotify.com/dashboar
 
   // pick a song: stop the deck, lift the old record off, slide the new one on, then cue and play
   const playedList = [];
+  async function pickSong(t) {                                                        // the full song whenever there is one; the 30-second preview only when there is not
+    if (!t || t.ext || !CONN.canUpgrade()) { loadTrack(t); return; }
+    toast('Looking for the full song\u2026', 2500);
+    let full = null; try { full = await Promise.race([CONN.findFull(t), new Promise(r => setTimeout(() => r(null), 7000))]); } catch (e) {}
+    loadTrack(full || t);
+  }
   function loadTrack(t) {
     if (sw.on) return;
     if (playedList[playedList.length - 1] !== t) { playedList.push(t); if (playedList.length > 60) playedList.shift(); }
@@ -2029,7 +2074,7 @@ body.rp-focus #rp-now { display:block; }
       catch (e) { if (e && e.name === 'AbortError') return []; if (my === seq) msg('can’t reach the music catalog — check your connection'); return []; }
       finally { if (my === seq) root.classList.remove('busy'); }
     }
-    function choose(i) { const t = results[i]; if (!t || sw.on) return; queue = { list: results.slice(), i }; close(); input.value = ''; input.placeholder = `Now pressing · ${clip(t.title, 24)} — ${clip(t.artist, 18)}`; input.dataset.idle = input.placeholder; closeBar(); loadTrack(t); }
+    function choose(i) { const t = results[i]; if (!t || sw.on) return; queue = { list: results.slice(), i }; close(); input.value = ''; input.placeholder = `Now pressing · ${clip(t.title, 24)} — ${clip(t.artist, 18)}`; input.dataset.idle = input.placeholder; closeBar(); pickSong(t); }
     let queue = null;
     const clr = root.querySelector('.clr'), TRY = ['Arijit Singh', 'Tum Hi Ho', 'Kesariya', 'A. R. Rahman', 'Lata Mangeshkar', 'Kishore Kumar', 'Shreya Ghoshal', 'Badshah', 'Hello Adele', 'Daft Punk', 'Queen', 'Lofi beats'];
     function chips() {                                                              // quick picks when the box is empty
@@ -2041,8 +2086,8 @@ body.rp-focus #rp-now { display:block; }
     window.__rpStep = d => {                                                          // previous = the song played before this one · next = the next result, or a surprise
       if (sw.on) { toast('One moment, the record is being changed.'); return true; }
       const say = t => { input.dataset.idle = input.placeholder = `Now pressing · ${clip(t.title, 24)} — ${clip(t.artist, 18)}`; };
-      if (d < 0) { if (playedList.length < 2) return false; playedList.pop(); const t = playedList.pop(); if (queue) { const j = queue.list.indexOf(t); if (j >= 0) queue.i = j; } say(t); loadTrack(t); return true; }
-      if (queue && queue.i + 1 < queue.list.length) { queue.i++; const t = queue.list[queue.i]; say(t); loadTrack(t); return true; }
+      if (d < 0) { if (playedList.length < 2) return false; playedList.pop(); const t = playedList.pop(); if (queue) { const j = queue.list.indexOf(t); if (j >= 0) queue.i = j; } say(t); pickSong(t); return true; }
+      if (queue && queue.i + 1 < queue.list.length) { queue.i++; const t = queue.list[queue.i]; say(t); pickSong(t); return true; }
       search(TRY[Math.floor(Math.random() * TRY.length)]).then(r => { if (r.length) choose(Math.floor(Math.random() * Math.min(3, r.length))); }); return true;
     };
     window.__rpQueueInfo = () => ({ prev: playedList.length > 1 ? playedList[playedList.length - 2] : null, next: queue && queue.i + 1 < queue.list.length ? queue.list[queue.i + 1] : null });
@@ -2498,8 +2543,7 @@ body.rp-focus #rp-now { display:block; }
       if (lyr.unsure) {                                                              // the clip's place in the song is not known yet: show every line, ready to be picked, and do not follow the music
         if (lyr.lines !== lyr.all || force) { lyr.lines = lyr.all; lyr.winSig = 'all'; build(lyr); const gi = Math.max(0, lyr.all.findIndex(l => l.t1 > (lyr.off || 0))); lyr.browse = gi; curPos = gi; } return;
       }
-      const span = lyr.full ? 1e6 : (isFinite(au.duration) && au.duration > 1 ? au.duration : 30), o = lyr.off;          // a whole song shows every line
-      const keep = lyr.all.filter(l => l.t1 > o - 0.3 && l.t0 < o + span + 0.3), sig = keep.length + '|' + (keep.length ? keep[0].t0 : '');
+      const keep = lyr.all, sig = keep.length + '|' + (keep.length ? keep[0].t0 : '');          // every line of the song is shown, whether the whole song or a 30-second preview plays
       if (!force && sig === lyr.winSig) return; lyr.winSig = sig; lyr.lines = keep.length ? keep : lyr.all.slice(0, 1); build(lyr);
       const Tc = pos() + lyr.off + LEAD; let ci = 0; lyr.lines.forEach((l, i) => { if (Tc >= l.t0) ci = i; }); curPos = ci;
     }

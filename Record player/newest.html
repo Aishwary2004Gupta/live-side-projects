@@ -1561,6 +1561,9 @@ FIGS3D.push({ id: 'rp', name: 'Record player', mod: (() => {
     const CSS = `
 #rp-conn { position:fixed; z-index:90; left:50%; top:50%; transform:translate(-50%,-50%); width:min(480px,92vw); max-height:86vh; overflow:auto; padding:18px 20px 16px; border:1px solid var(--line); border-radius:18px; background:var(--panel); backdrop-filter:blur(14px); color:var(--ink); font:13px/1.5 Inter,-apple-system,system-ui,sans-serif; box-shadow:0 20px 60px rgba(0,0,0,.45); }
 #rp-conn[hidden] { display:none; }
+#rp-conn:not([hidden]) { animation:rpconn .22s ease; } #rp-conn.out { opacity:0; transform:translate(-50%,-48%) scale(.985); transition:opacity .18s ease, transform .18s ease; pointer-events:none; }
+@keyframes rpconn { from { opacity:0; transform:translate(-50%,-47%) scale(.985); } to { opacity:1; transform:translate(-50%,-50%) scale(1); } }
+#rp-note { animation:rpnote .25s ease; } @keyframes rpnote { from { opacity:0; transform:translate(-50%,8px); } to { opacity:1; transform:translate(-50%,0); } }
 #rp-conn .hd { display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; } #rp-conn .hd b { font-size:16px; }
 #rp-conn p { margin:6px 0; color:var(--dim); } #rp-conn p.lead { margin-bottom:12px; }
 #rp-conn .plat { border:1px solid var(--line); border-radius:12px; padding:11px 13px; margin:9px 0; } #rp-conn .row { display:flex; align-items:center; gap:10px; } #rp-conn .row > div { flex:1; min-width:0; }
@@ -1615,10 +1618,11 @@ ${!spc && spOpen ? `<ol><li>Open <a href="https://developer.spotify.com/dashboar
       else if (a === 'spoff') spDisconnect();
       else if (a === 'spgo') { const el = panel.querySelector('[data-f=cid]'), v = ((el && el.value) || '').trim(); if (!/^[0-9a-f]{32}$/i.test(v)) { spErr = 'That does not look like a Client ID (32 letters and numbers). Copy it from your app\u2019s page.'; render(); return; } spErr = ''; spConnect(v); }
     }
-    function open() { ensurePanel(); panel.hidden = false; render(); }
-    function close() { if (panel) panel.hidden = true; }
+    let panelT = 0;
+    function open() { ensurePanel(); clearTimeout(panelT); panel.classList.remove('out'); panel.hidden = false; render(); }
+    function close() { if (panel && !panel.hidden) { panel.classList.add('out'); clearTimeout(panelT); panelT = setTimeout(() => { panel.hidden = true; panel.classList.remove('out'); }, 190); } }
     spRedirect();
-    return { drivers: { SPOT, YTD, FILED }, findFull, canUpgrade, open, close, search, fromLink, addFiles, clip: clipAu, load, stop, prime, anyConnected, files, ytTitle, ytId, spotify: { connected: spConnected, connect: spConnect, disconnect: spDisconnect, redirect: spRedirect, search: spSearch } };
+    return { isOpen: () => !!panel && !panel.hidden, drivers: { SPOT, YTD, FILED }, findFull, canUpgrade, open, close, search, fromLink, addFiles, clip: clipAu, load, stop, prime, anyConnected, files, ytTitle, ytId, spotify: { connected: spConnected, connect: spConnect, disconnect: spDisconnect, redirect: spRedirect, search: spSearch } };
   })();
   const clipAu = CONN.clip;
 
@@ -1816,6 +1820,7 @@ ${!spc && spOpen ? `<ol><li>Open <a href="https://developer.spotify.com/dashboar
   addEventListener('pointerup', release); addEventListener('pointercancel', release);
 
   function tick(now, dt) {
+    adaptRes();
     UI.show(active === ID);
     { const lk = sw.on || !!pending; if (lk !== lastLock) { lastLock = lk; UI.lock(lk); } }
     // record swap sequence
@@ -1884,6 +1889,7 @@ ${!spc && spOpen ? `<ol><li>Open <a href="https://developer.spotify.com/dashboar
     const css = document.createElement('style');
     css.textContent = `
 #rp-ui { position:fixed; z-index:70; top:58px; left:50%; transform:translateX(-50%); width:min(440px, calc(100vw - 32px)); font:12px/1.4 ui-monospace,"SF Mono",Menlo,Consolas,monospace; color:var(--ink); }
+body.rp-low *, body.rp-lite * { backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
 #rp-ui .bar { display:flex; align-items:center; gap:9px; padding:0 12px; height:40px; border:1px solid var(--line); border-radius:12px; background:var(--panel); backdrop-filter:blur(8px); cursor:text; }
 #rp-ui .bar:focus-within { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
 #rp-ui svg { flex:none; width:15px; height:15px; stroke:var(--dim); fill:none; stroke-width:1.6; stroke-linecap:round; }
@@ -2137,17 +2143,18 @@ body.rp-focus #rp-now { display:block; }
   }
   function applyFit(f, r) { camera.zoom = f.z; camera.setViewOffset(r.Wd, r.Ht, f.ox, f.oy, r.Wd, r.Ht); camera.updateProjectionMatrix(); curFit = f; }
   const ease5 = t => t * t * t * (t * (t * 6 - 15) + 10);                          // smootherstep: gentle start, gentle landing
+  const easeOut3 = t => 1 - Math.pow(1 - t, 3);                                    // a view change that interrupts another one keeps moving, instead of stopping dead first
   function flyCam(pos, tgt, dur) {                                                 // the camera AND the screen-fit move together, so there is no jump when it arrives
     const r = freeRect(), dest = fitFor(pos, tgt, r), from = curFit || fitFor(camera.position, controls.target, r) || { z: 1, ox: 0, oy: 0 };
-    camFly = { t: 0, d: dur, p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: tgt.clone(), f0: from, f1: dest || from, r };
+    const v0 = camera.position.clone().sub(controls.target), v1 = pos.clone().sub(tgt), l0 = v0.length(), l1 = v1.length(); v0.normalize(); v1.normalize();
+    camFly = { t: 0, d: dur, soft: !!camFly, p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: tgt.clone(), f0: from, f1: dest || from, r, v0, l0, l1, q: new THREE.Quaternion().setFromUnitVectors(v0, v1), qk: new THREE.Quaternion(), tmp: new THREE.Vector3() };          // everything the move needs is worked out once, here
   }
   function setView(name) { flyCam(HOME.clone().addScaledVector(VIEW_DIR[name], VIEW_DIST * aspectK()), HOME, REDUCED ? 0.01 : 1.5); return true; }
   function stepCam(dt) {
     if (!camFly) return;
-    const f = camFly; f.t = Math.min(1, f.t + dt / f.d); const k = ease5(f.t);
-    const v0 = f.p0.clone().sub(f.t0), v1 = f.p1.clone().sub(f.t1), r = v0.length() + (v1.length() - v0.length()) * k;
-    const q = new THREE.Quaternion().setFromUnitVectors(v0.clone().normalize(), v1.clone().normalize()), qk = new THREE.Quaternion().slerp(q, k);
-    controls.target.lerpVectors(f.t0, f.t1, k); camera.position.copy(controls.target).addScaledVector(v0.normalize().applyQuaternion(qk), r);
+    const f = camFly; f.t = Math.min(1, f.t + dt / f.d); const k = f.soft ? easeOut3(f.t) : ease5(f.t);
+    f.qk.identity().slerp(f.q, k); f.tmp.copy(f.v0).applyQuaternion(f.qk);
+    controls.target.lerpVectors(f.t0, f.t1, k); camera.position.copy(controls.target).addScaledVector(f.tmp, f.l0 + (f.l1 - f.l0) * k);
     applyFit({ z: Math.exp(Math.log(f.f0.z) + (Math.log(f.f1.z) - Math.log(f.f0.z)) * k), ox: f.f0.ox + (f.f1.ox - f.f0.ox) * k, oy: f.f0.oy + (f.f1.oy - f.f0.oy) * k }, f.r);
     controls.update(); if (f.t >= 1) { camFly = null; insKey = ''; fitDirty = true; }
   }
@@ -2162,12 +2169,23 @@ body.rp-focus #rp-now { display:block; }
     if (busyNow) { idleN = 0; return !!window.__rpLow && (++lowN & 1) === 1; }       // power saver halves the frame rate while busy
     return ++idleN % 12 !== 0;                                                     // idle: roughly 5 frames a second
   };
+  const adapt = { last: 0, n: 0, sum: 0, slow: 0, calm: 0, steps: 0, hold: 0 };
+  function applyRes() { const cap = Math.max(1, 2 - 0.25 * adapt.steps); window.__rpDprCap = cap; renderer.setPixelRatio(Math.min(devicePixelRatio, cap)); dispatchEvent(new Event('resize')); document.body.classList.toggle('rp-lite', adapt.steps >= 2); }
+  function adaptRes() {                                                            // keeps motion smooth on weaker devices: if frames keep taking too long, draw slightly fewer pixels; give them back once there is headroom
+    const t = performance.now(), d = t - adapt.last; adapt.last = t;
+    if (window.__rpLow || document.hidden || !(devicePixelRatio > 1) || !(d > 0) || d >= 120) return;     // idle heartbeat frames and power-saver frames say nothing about smoothness
+    adapt.sum += d; if (++adapt.n < 90) return; const avg = adapt.sum / adapt.n; adapt.n = 0; adapt.sum = 0;
+    if (avg > 24) { adapt.calm = 0; if (adapt.steps < 3 && ++adapt.slow >= 2) { adapt.slow = 0; adapt.steps++; adapt.hold = t + 30000; applyRes(); } }                // under about 42 frames a second for three seconds: step down
+    else { adapt.slow = 0; if (avg < 15 && adapt.steps > 0 && t > adapt.hold) { if (++adapt.calm >= 6) { adapt.calm = 0; adapt.steps--; applyRes(); } } else adapt.calm = 0; }     // comfortably fast for nine seconds: step back up
+  }
   function setQuality(low, announce) {
+    adapt.steps = 0; adapt.n = 0; adapt.sum = 0; adapt.slow = 0; adapt.calm = 0; document.body.classList.remove('rp-lite'); document.body.classList.toggle('rp-low', !!low);
     window.__rpLow = low; window.__rpDprCap = low ? 1.25 : 2; try { localStorage.setItem('rp-quality', low ? 'low' : 'high'); } catch (e) {}
     renderer.setPixelRatio(Math.min(devicePixelRatio, window.__rpDprCap)); [composer.renderTarget1, composer.renderTarget2].forEach(rt => { if (rt) { rt.samples = low ? 2 : 4; rt.dispose(); } });
     dispatchEvent(new Event('resize')); if (announce) toast(low ? 'Power saver on: 30 frames a second, lower resolution, less battery and heat.' : 'Full quality on: 60 frames a second, full resolution.'); wake();
   }
   const togglePower = () => setQuality(!window.__rpLow, true);
+  document.body.classList.toggle('rp-low', !!window.__rpLow);                      // phones and low-power computers start in power saver: no blur there either
   // Fit the whole scene (deck, crate and cover) into the free area between the bars and panels, so nothing is ever hidden behind the side panel or the buttons
   const bootT = performance.now(), bootRefits = [250, 900, 2200];
   function initCamera() {                                                          // the default view, set once before the first picture
@@ -2224,6 +2242,9 @@ body.rp-focus #rp-now { display:block; }
     css.textContent = `
 #rp-np { position:fixed; inset:0; z-index:40; background:#080808; color:#f1f1f1; overflow:hidden; font-family:Inter,-apple-system,"SF Pro Text",system-ui,sans-serif; animation:rpfade .35s ease; }
 #rp-np[hidden] { display:none; }
+#rp-np.out { opacity:0; transition:opacity .26s ease; pointer-events:none; }
+#rp-np .ln, #rp-np .mk { will-change:transform, opacity; }                         /* the lyric lines move every frame: let the graphics card move them without redrawing the text */
+#rp-np .topbtns, #rp-np .tp, #rp-np .sync, #rp-np .clock, #rp-np .hintbar { transition:opacity .3s ease, visibility 0s linear 0s; }
 #rp-np canvas { position:absolute; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
 @keyframes rpwin { from { opacity:0; transform:translateX(3vh) scale(.985); } to { opacity:1; transform:none; } }
 #rp-np .wheel.in { animation:rpwin .65s cubic-bezier(.2,.8,.2,1) both; }
@@ -2286,9 +2307,10 @@ body.rp-focus #rp-now { display:block; }
 #rp-np:not(.center) .topbtns { left:auto; right:4vw; }
 #rp-np .topbtns button { position:static; left:auto; top:auto; opacity:1; display:inline-flex; align-items:center; gap:.9vh; height:4.2vh; min-height:30px; padding:0 1.5vh; border:1px solid var(--np-btn-line); border-radius:2.1vh; background:var(--np-btn-bg); color:var(--np-btn-ink); font:500 1.45vh/1 Inter,-apple-system,system-ui,sans-serif; letter-spacing:.08em; cursor:pointer; backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); width:auto; }
 #rp-np .topbtns button:hover { background:var(--np-btn-bgh); }
-#rp-np.hidectl .topbtns, #rp-np.hidectl .tp, #rp-np.hidectl .sync, #rp-np.hidectl .clock, #rp-np.hidectl .hintbar { display:none !important; }
+#rp-np.hidectl .topbtns, #rp-np.hidectl .tp, #rp-np.hidectl .sync, #rp-np.hidectl .clock, #rp-np.hidectl .hintbar { opacity:0; visibility:hidden; pointer-events:none; transition:opacity .3s ease, visibility 0s linear .3s; }
+@keyframes rpshow { from { opacity:0; } to { opacity:.35; } }
 #rp-np .showctl { display:none; position:absolute; top:2.6vh; left:2.2vw; z-index:3; width:4.4vh; height:4.4vh; padding:0; border:1px solid var(--np-btn-line,rgba(255,255,255,.2)); border-radius:50%; background:transparent; color:var(--np-dim); opacity:.35; cursor:pointer; align-items:center; justify-content:center; }
-#rp-np .showctl svg { width:55%; height:55%; } #rp-np .showctl:hover { opacity:1; } #rp-np.hidectl .showctl { display:flex; } #rp-np:not(.center) .showctl { left:auto; right:4vw; }
+#rp-np .showctl svg { width:55%; height:55%; } #rp-np .showctl:hover { opacity:1; } #rp-np.hidectl .showctl { display:flex; animation:rpshow .35s ease; } #rp-np:not(.center) .showctl { left:auto; right:4vw; }
 #rp-np .topbtns button.on { background:var(--np-ink); color:var(--np-bg); border-color:var(--np-ink); }
 #rp-np .topbtns kbd { font:inherit; font-size:1.1vh; letter-spacing:0; padding:.3vh .7vh; border:1px solid var(--np-btn-line); border-radius:.6vh; color:var(--np-dim); }
 #rp-np:not(.center) .meta { top:9.2vh; }
@@ -2400,6 +2422,7 @@ body.rp-focus #rp-now { display:block; }
         sc.onerror = () => done(null); sc.src = 'https://api.deezer.com/search?q=' + encodeURIComponent(t.artist + ' ' + t.title) + '&limit=10&output=jsonp&callback=' + cb; document.head.appendChild(sc); setTimeout(() => { if (!sc.isConnected) return; done(null); }, 9000); });
     }
     // Where in the song does the 30-second preview start? Listen to the preview itself: find the offset at which the vocal entries in the audio line up with the lyric line starts.
+    const yieldUI = () => new Promise(r => setTimeout(r, 0));                         // lets the page draw a frame in the middle of heavy work
     async function autoSync(t, synced, songDur) {
       try {
         const ac = getCtx(); let buf = await readPreview(t, ac);
@@ -2419,7 +2442,7 @@ body.rp-focus #rp-now { display:block; }
         for (let i = 0; i < n; i++) { let sM = 0, sS = 0; const o = i * hop;                  // the voice is in the middle of the mix: take the centre, minus what is spread wide
           if (banded) { for (let j = 0; j < win; j++) { const l = Lc[o + j], m_ = stereo ? (l + Rc[o + j]) * 0.5 : l, d_ = stereo ? (l - Rc[o + j]) * 0.5 : 0; sM += m_ * m_; sS += d_ * d_; } }
           else { for (let j = 1; j < win; j++) { const l = Lc[o + j], l0 = Lc[o + j - 1], dm = stereo ? ((l + Rc[o + j]) - (l0 + Rc[o + j - 1])) * 0.5 : l - l0, ds = stereo ? ((l - Rc[o + j]) - (l0 - Rc[o + j - 1])) * 0.5 : 0; sM += dm * dm; sS += ds * ds; } }
-          e[i] = Math.max(0, Math.sqrt(sM / win) - 0.8 * Math.sqrt(sS / win)); }
+          e[i] = Math.max(0, Math.sqrt(sM / win) - 0.8 * Math.sqrt(sS / win)); if ((i & 255) === 255) await yieldUI(); }
         const sm = new Float32Array(n); for (let i = 0; i < n; i++) { let sum = 0, c = 0; for (let k = -4; k <= 4; k++) { const j = i + k; if (j >= 0 && j < n) { sum += e[j]; c++; } } sm[i] = sum / c; }
         const nov = new Float32Array(n); for (let i = 5; i < n - 5; i++) nov[i] = Math.max(0, sm[i + 4] - sm[i - 4]);                                  // how fast the sound swells
         let mean = 0; for (const v of nov) mean += v; mean /= n; let sd = 0; for (const v of nov) sd += (v - mean) * (v - mean); sd = Math.sqrt(sd / n) || 1;
@@ -2433,7 +2456,7 @@ body.rp-focus #rp-now { display:block; }
             const c = Math.round(u / 0.01); let m = 0; for (let k = -12; k <= 12; k++) { const v = nov[c + k] || 0; if (v > m) m = v; } on += (m - mean) / sd; cnt++;
             const sing = Math.min(nx - u, 6) - 0.5, a1 = avg(u + 0.2, u + Math.max(0.5, sing)), g1 = nx - u > 7 ? avg(u + 6.4, nx - 0.2) : null; if (a1 != null) { act += a1 - (g1 == null ? 0 : g1 * 0.5); ac++; } });
           return cnt >= 2 ? (on + 0.8 * act) / Math.sqrt(cnt) : -9; };                 // total evidence: a window that explains more of the clip wins
-        t._score = score; t._maxOff = maxOff; const scores = []; for (let off = 0; off <= maxOff; off += 0.1) scores.push(score(off)); t._scores = scores;
+        t._score = score; t._maxOff = maxOff; const scores = []; for (let off = 0, c = 0; off <= maxOff; off += 0.1) { scores.push(score(off)); if ((++c & 511) === 0) await yieldUI(); } t._scores = scores;
         let bi = 0; scores.forEach((v, i) => { if (v > scores[bi]) bi = i; }); const sorted = scores.slice().sort((p, q) => p - q), med = sorted[Math.floor(sorted.length / 2)];
         let cOff = null, cBest = -9; chorusBlocks(synced).forEach(b => { for (let off = Math.max(0, b.t - 10); off <= Math.min(maxOff, b.t + 3); off += 0.1) { const v = score(off) + 0.4 - 0.01 * Math.abs(b.t - (songDur || 0) * 0.42); if (v > cBest) { cBest = v; cOff = off; } } });
         if (scores[bi] <= -9) return null;                                          // no stretch of the song holds enough lines to compare: nothing to go on
@@ -2715,7 +2738,12 @@ body.rp-focus #rp-now { display:block; }
 
     // ── interaction ──
     const setHidden = v => root.classList.toggle('hidectl', !!v);
-    const toggle = on => { open = on === undefined ? !open : on; root.hidden = !open; if (!open) setHidden(false); if (open) { resize(); key = ''; if (document.activeElement) document.activeElement.blur(); } };
+    let outT = 0;
+    const toggle = on => {
+      open = on === undefined ? !open : on; clearTimeout(outT);
+      if (open) { root.classList.remove('out'); root.hidden = false; resize(); key = ''; if (document.activeElement) document.activeElement.blur(); }
+      else { setHidden(false); root.classList.add('out'); if (window.__rpWake) window.__rpWake(900); outT = setTimeout(() => { if (!open) { root.hidden = true; root.classList.remove('out'); } }, 280); }          // fade out, then hide; the scene behind keeps drawing meanwhile
+    };
     const setLayout = l => { layout = l; root.classList.toggle('center', l === 'center'); try { localStorage.setItem('rp-np-layout', l); } catch (e) {} fit(); M.el = null; };
     layBtn.addEventListener('click', () => setLayout(layout === 'center' ? 'side' : 'center'));
     root.querySelector('.close').addEventListener('click', () => toggle(false));
